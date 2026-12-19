@@ -1,14 +1,29 @@
 # CarniDex
-## Publicar uma vez
-1. Entre em https://github.com/new com a conta faananimes. Crie o repositório CarniDex. No plano gratuito, o Pages exige repositório público. Coloque apenas o aplicativo no GitHub. Nunca envie backups ou fotos pessoais para o repositório.
-2. Extraia o ZIP e envie os arquivos internos para a raiz da branch main. index.html deve ficar na raiz. Em Settings → Pages, escolha Deploy from a branch, main e / (root). Salve. Endereço previsto https://faananimes.github.io/CarniDex/
-3. Em https://console.cloud.google.com/ crie um projeto dedicado e ative https://console.cloud.google.com/apis/library/drive.googleapis.com . Em Google Auth Platform configure Branding, Audience (External) e Data Access com https://www.googleapis.com/auth/drive.file . Em modo de teste adicione os e-mails autorizados como usuários de teste. Para outros usuários, confira os requisitos de publicação do Google e publique o app OAuth quando estiver pronto.
-4. Em Clients crie um cliente OAuth do tipo Aplicativo da Web. Em Origens JavaScript autorizadas cadastre https://faananimes.github.io sem barra final nem caminho. Se mudar a conta ou domínio, use a origem real exibida pelo Pages. Só hospede sites confiáveis nessa mesma origem.
-5. Edite config.js no GitHub e coloque entre as aspas o ID de cliente público terminado em .apps.googleusercontent.com. Nunca coloque segredo, senha ou token. Aguarde a atualização do Pages.
-## Usar
-Abra o link no Chrome ou Safari e autorize o Drive. O primeiro salvamento cria a pasta CarniDex. O aplicativo grava um JSON por planta e JPEGs de até 1600 px no maior lado. Faça o primeiro cadastro em um dispositivo antes de conectar o segundo. Use a mesma conta e o mesmo projeto OAuth. Atualize do Drive antes de editar se usou outro aparelho. Evite edições simultâneas. A verificação de versão não é um bloqueio. Se a sessão vencer, copie anotações pendentes e entre novamente. Sair recarrega a página e descarta o token local. Não revoga a permissão da conta Google.
-Cada pessoa usa a sua própria conta. Mantenha a pasta privada. Não altere os nomes dos arquivos nem os mova. Fotos retiradas da ficha continuam na pasta. O botão Backup gera um JSON local. Esta versão não importa o catálogo anterior. Mantenha o original e seu backup. A abertura carrega todas as fotos e pode demorar em coleções grandes.
-## Teste antes de usar
-Cadastre uma planta com foto no celular. No PC, entre com a mesma conta e confira a foto. Edite a ficha e use Atualizar do Drive no celular. Confirme que uma segunda conta autorizada abre uma coleção separada.
-## Desenvolvimento
-app.js já está compilado. Para recompilar, instale react, react-dom, lucide-react e esbuild via npm e rode npx esbuild src/main.tsx --bundle --minify --jsx=automatic --outfile=app.js
+
+Catálogo de plantas carnívoras com fotos e genealogia. Acesse [carnidexx.github.io](https://carnidexx.github.io/) no celular ou computador. Para conhecer a interface sem login, use **Explorar exemplos**.
+
+## Primeiros passos
+
+1. Entre com a mesma conta Google nos dois aparelhos. O CarniDex cria a pasta no primeiro salvamento. Cadastre a primeira planta antes de conectar outro aparelho.
+2. Em **Nova planta**, preencha o nome e o código. Adicione fotos, ajuste as datas e use a estrela para escolher a capa. O site grava cópias em JPEG com até 1600 pixels no maior lado.
+3. Cadastre os pais antes do híbrido. Para plantas de outros cultivadores, use **Só referência**. A fórmula exibe primeiro a planta mãe e depois a doadora de pólen. Para uma divisão, informe apenas a planta de origem.
+4. Em **Genealogia**, toque em uma ficha para consultar os dados. Use **Ver genealogia** para mudar o foco da árvore. A seção **Avós e bisavós** aparece quando há mais gerações cadastradas.
+5. Use **Atualizar do Drive** ao trocar de dispositivo. Evite salvar simultaneamente em dois aparelhos. A verificação de versões reduz conflitos, mas não bloqueia os arquivos.
+
+## Recuperação
+
+* Se a sessão expirar, reconecte a mesma conta sem sair da ficha. O rascunho fica em memória enquanto a aba continuar aberta. Em caso de conflito na mesma planta, mantenha o rascunho com outro código ou use a versão do Drive.
+* Em **Backup**, baixe o JSON com as fichas, vínculos e fotos. Guarde a cópia em local privado. Para restaurar, selecione o JSON, revise a prévia e confirme. Fichas com o mesmo identificador são preservadas. Um código em uso por outra planta interrompe a importação. Se o processo parar, atualize e importe o arquivo outra vez.
+* Imagens ausentes são sinalizadas. Recupere o arquivo na lixeira do Drive e atualize. Uma cópia parcial pode não conter todos os dados. Restaurar não substitui fotos de fichas existentes.
+* Excluir uma ficha move o JSON para a lixeira. As fotos continuam no Drive. Evite mover ou renomear arquivos da pasta. Se uma ficha inválida bloquear edições, confira o arquivo indicado no Drive e atualize.
+* **Sair** recarrega a página e descarta a sessão local. A autorização pode ser revogada nas configurações da Conta Google.
+
+## Publicação
+
+A hospedagem usa GitHub Pages a partir da raiz de main. Mantenha o mesmo projeto Google Cloud e o cliente web, com a origem JavaScript https://carnidexx.github.io e a permissão drive.file. O arquivo config.js contém somente o ID público do cliente. Nunca publique senhas, tokens, chaves secretas, fotos particulares ou backups.
+
+Os fontes ficam em src. Para gerar app.js em um ambiente de desenvolvimento com React, React DOM, Lucide React e esbuild, execute:
+
+    npx esbuild src/main.tsx --bundle --minify --jsx=automatic --outfile=app.js
+
+Atualize a versão dos recursos no index.html ao publicar. Verifique a demonstração e teste separadamente uma coleção de teste nos dois dispositivos.
