@@ -17,7 +17,7 @@ Object.defineProperty(exports, "__esModule", {
 });
 exports.byCode = exports.blank = void 0;
 exports.cross = cross;
-exports.fold = void 0;
+exports.fold = exports.dateTypes = void 0;
 exports.matches = matches;
 exports.nextCode = nextCode;
 exports.parents = void 0;
@@ -34,6 +34,7 @@ const blank = exports.blank = {
   pai: '',
   clone: '',
   origem: '',
+  tipoData: '',
   data: '',
   notas: '',
   status: 'Em cultivo',
@@ -41,6 +42,7 @@ const blank = exports.blank = {
 };
 const types = exports.types = ['Espécie', 'Híbrido', 'Indefinido'];
 const statuses = exports.statuses = ['Em cultivo', 'Só referência', 'Arquivada'];
+const dateTypes = exports.dateTypes = ['Aquisição', 'Germinação', 'Multiplicação'];
 const fold = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 exports.fold = fold;
 const byCode = (a, b) => a.codigo.localeCompare(b.codigo, 'pt-BR', {
@@ -85,6 +87,7 @@ function readPlant(input, backup = false) {
   }
   p.nome = p.nome.trim();
   p.codigo = p.codigo.trim();
+  if (!dateTypes.includes(p.tipoData)) p.tipoData = '';
   if (!p.nome || !p.codigo || parents(p).some(id => !validId(id)) || p.clone && (p.mae || p.pai)) throw Error('Identificação ou vínculos inválidos.');
   if (backup && (!types.includes(p.tipo) || !statuses.includes(p.status))) throw Error('Tipo ou situação desconhecida no backup.');
   p.fotos = input.fotos.map(f => {
@@ -1445,8 +1448,8 @@ function Home() {
               })
             }, i))
           })]
-        }), (draft.origem || draft.data) && (0, _jsxRuntime.jsx)("p", {
-          children: [draft.origem, date(draft.data)].filter(Boolean).join(' · ')
+        }), (draft.origem || draft.data || draft.tipoData) && (0, _jsxRuntime.jsx)("p", {
+          children: [draft.origem, [draft.tipoData, date(draft.data)].filter(Boolean).join(' em ')].filter(Boolean).join(' · ')
         }), draft.notas && (0, _jsxRuntime.jsx)("p", {
           className: "notes",
           children: draft.notas
@@ -1545,7 +1548,24 @@ function Home() {
           }), (0, _catalog.cross)(draft, map) && (0, _jsxRuntime.jsx)("p", {
             className: "formula",
             children: (0, _catalog.cross)(draft, map)
-          }), field('origem', 'Origem ou cultivador'), field('data', 'Data de aquisição ou germinação'), (0, _jsxRuntime.jsxs)("label", {
+          }), field('origem', 'Origem ou cultivador'), (0, _jsxRuntime.jsxs)("div", {
+            className: "pair plant-date",
+            children: [(0, _jsxRuntime.jsxs)("label", {
+              children: ["Tipo de data", (0, _jsxRuntime.jsxs)("select", {
+                value: draft.tipoData,
+                onChange: e => change({
+                  tipoData: e.target.value
+                }),
+                children: [(0, _jsxRuntime.jsx)("option", {
+                  value: "",
+                  children: "N\xE3o informado"
+                }), _catalog.dateTypes.map(t => (0, _jsxRuntime.jsx)("option", {
+                  value: t,
+                  children: t
+                }, t))]
+              })]
+            }), field('data', 'Data')]
+          }), (0, _jsxRuntime.jsxs)("label", {
             children: ["Observa\xE7\xF5es", (0, _jsxRuntime.jsx)("textarea", {
               maxLength: 3000,
               rows: 3,

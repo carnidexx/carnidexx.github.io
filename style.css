@@ -196,6 +196,9 @@ fieldset:disabled{opacity:.75}
 dialog form{gap:10px}
 form h2{margin:8px 44px 8px 0}
 form .pair{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+@media(max-width:460px){
+  form .pair.plant-date{grid-template-columns:minmax(0,1fr)}
+}
 .upload{position:relative;overflow:hidden;min-height:48px}
 .upload input{display:block;position:absolute;inset:0;width:100%;height:100%;cursor:pointer;opacity:0}
 .photoedit{gap:7px}
