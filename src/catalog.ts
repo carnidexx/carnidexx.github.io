@@ -1,8 +1,9 @@
 export type Photo = {fileId?: string, url?: string, date: string}
-export const blank = {id:'', nome:'', codigo:'', tipo:'Espécie', mae:'', pai:'', clone:'', origem:'', data:'', notas:'', status:'Em cultivo', fotos:[] as Photo[]}
+export const blank = {id:'', nome:'', codigo:'', tipo:'Espécie', mae:'', pai:'', clone:'', origem:'', tipoData:'', data:'', notas:'', status:'Em cultivo', fotos:[] as Photo[]}
 export type Plant = typeof blank
 export const types = ['Espécie','Híbrido','Indefinido']
 export const statuses = ['Em cultivo','Só referência','Arquivada']
+export const dateTypes = ['Aquisição','Germinação','Multiplicação']
 export const fold = (s:string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim()
 export const byCode = (a:Plant,b:Plant) => a.codigo.localeCompare(b.codigo,'pt-BR',{numeric:true,sensitivity:'base'})
 export const parents = (p:Plant) => [p.mae,p.pai,p.clone].filter(Boolean)
@@ -34,6 +35,7 @@ export function readPlant(input:any,backup=false):Plant {
   }
   p.nome=p.nome.trim()
   p.codigo=p.codigo.trim()
+  if(!dateTypes.includes(p.tipoData))p.tipoData=''
   if(!p.nome||!p.codigo||parents(p).some(id=>!validId(id))||(p.clone&&(p.mae||p.pai))) throw Error('Identificação ou vínculos inválidos.')
   if(backup&&(!types.includes(p.tipo)||!statuses.includes(p.status))) throw Error('Tipo ou situação desconhecida no backup.')
   p.fotos=input.fotos.map((f:any)=>{

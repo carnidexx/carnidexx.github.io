@@ -2,7 +2,7 @@ import {createRoot} from 'react-dom/client'
 import {useState,useEffect,useRef,useMemo} from 'react'
 import {Network,LayoutGrid,Search,Plus,SlidersHorizontal,Rows3,Download,Camera,X,Flower2,Pencil,Trash2,Star,BookOpen,Check} from 'lucide-react'
 import {login,load,saveDrive,versionOf,photoUrl,exportCopy,DriveError} from './drive'
-import {blank,types,statuses,fold,byCode,nextCode,matches,cross,parents,planImport,type Photo,type Plant} from './catalog'
+import {blank,types,statuses,dateTypes,fold,byCode,nextCode,matches,cross,parents,planImport,type Photo,type Plant} from './catalog'
 
 const samples=['× moorei','leucophylla','flava','purpurea'].map((name,i)=>({...blank,id:String(i),nome:'Sarracenia '+name,codigo:'SAR-00'+(i+1),tipo:i?'Espécie':'Híbrido',mae:i?'':'1',pai:i?'':'2',fotos:[{url:'./plant'+[2,0,1,3][i]+'.jpg',date:''}]}))
 const today=()=>new Date().toLocaleDateString('sv-SE')
@@ -361,7 +361,7 @@ export default function Home(){
           {draft.fotos.length>1&&<div className="chips thumbs">{draft.fotos.map((f,i)=><button key={i} aria-label={'Mostrar foto '+(i+1)} aria-pressed={idx===i} onClick={()=>index(i)}>
             <Picture revision={revision} photo={f} name={'Foto '+(i+1)} kind="thumb"/></button>)}</div>}
         </>}
-        {(draft.origem||draft.data)&&<p>{[draft.origem,date(draft.data)].filter(Boolean).join(' · ')}</p>}
+        {(draft.origem||draft.data||draft.tipoData)&&<p>{[draft.origem,[draft.tipoData,date(draft.data)].filter(Boolean).join(' em ')].filter(Boolean).join(' · ')}</p>}
         {draft.notas&&<p className="notes">{draft.notas}</p>}
         <div className="chips"><button className="primary" onClick={()=>go(draft.id)}><Network/>Ver genealogia</button>
           {!demo&&<button className="outline" disabled={locked} onClick={()=>edit(draft)}><Pencil/>Editar</button>}</div>
@@ -389,7 +389,16 @@ export default function Home(){
           {parent('clone','Divisão de rizoma de')}
           {!draft.clone&&<>{parent('mae','Planta mãe (sementes)')}{parent('pai','Doadora de pólen')}</>}
           {cross(draft,map)&&<p className="formula">{cross(draft,map)}</p>}
-          {field('origem','Origem ou cultivador')}{field('data','Data de aquisição ou germinação')}
+          {field('origem','Origem ou cultivador')}
+          <div className="pair plant-date">
+            <label>Tipo de data
+              <select value={draft.tipoData} onChange={e=>change({tipoData:e.target.value})}>
+                <option value="">Não informado</option>
+                {dateTypes.map(t=><option key={t} value={t}>{t}</option>)}
+              </select>
+            </label>
+            {field('data','Data')}
+          </div>
           <label>Observações<textarea maxLength={3000} rows={3} value={draft.notas} onChange={e=>change({notas:e.target.value})}/></label>
         </fieldset>
         <div className="formfoot">
