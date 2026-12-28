@@ -10,10 +10,21 @@ Catálogo de plantas carnívoras com fotos e genealogia. Acesse [carnidexx.githu
 4. Em **Genealogia**, toque em uma ficha para consultar os dados. Use **Ver genealogia** para mudar o foco da árvore. A seção **Avós e bisavós** aparece quando há mais gerações cadastradas.
 5. Use **Atualizar do Drive** ao trocar de dispositivo. Evite salvar simultaneamente em dois aparelhos. A verificação de versões reduz conflitos, mas não bloqueia os arquivos.
 
+- **Personalizar** salva o nome, Instagram, TikTok e WhatsApp. Aceita nomes de usuário ou links de perfil. Para WhatsApp, use DDD e número brasileiro, código internacional com + ou link wa.me. Apagar o valor remove o botão.
+- **Nova planta** ou **Editar** permite marcar **À venda** sem mudar a situação de cultivo. O filtro funciona com a pesquisa, o tipo e a situação.
+
+## Compartilhar
+
+1. Revise os nomes, os códigos, os contatos e as fotos. O link inclui todas as plantas, inclusive arquivadas. Origem, data de aquisição, observações, e-mail de login, IDs privados e fotos originais nunca compõem os dados da página. O próprio Google pode identificar o proprietário da planilha compartilhada.
+2. Escolha **Compartilhar → Publicar e gerar link**. O Drive precisa permitir acesso de leitor por link. A primeira publicação exige uma planta. O aplicativo verifica a permissão e a leitura sem credenciais antes de mostrar o endereço.
+3. Copie o endereço do CarniDex. Visitantes podem visualizar, pesquisar, abrir fotos reduzidas com suas datas, navegar pela genealogia e filtrar vendas. Podem repassar o link e guardar cópias. [Abrir a demonstração sem login](https://carnidexx.github.io/catalogo.html#exemplo).
+4. Após a primeira publicação, cada alteração salva tenta atualizar o mesmo endereço. Se houver falha, o salvamento privado é preservado e o link pode exibir a versão anterior. Use **Atualizar do Drive → Compartilhar → Atualizar link**. Para retirada imediata de uma informação, desative o link.
+5. **Desativar link** revoga o acesso geral da cópia. A planilha fica privada. Uma nova publicação gera outro endereço. Se necessário, restrinja o acesso manualmente a “CarniDex • Catálogo público” no Google Drive. Desconectar o aplicativo não desativa um link.
+
 ## Recuperação
 
 * Se a sessão expirar, reconecte a mesma conta sem sair da ficha. O rascunho fica em memória enquanto a aba continuar aberta. Em caso de conflito na mesma planta, mantenha o rascunho com outro código ou use a versão do Drive.
-* Em **Backup**, baixe o JSON com as fichas, vínculos e fotos. Guarde a cópia em local privado. Para restaurar, selecione o JSON, revise a prévia e confirme. Fichas com o mesmo identificador são preservadas. Um código em uso por outra planta interrompe a importação. Se o processo parar, atualize e importe o arquivo outra vez.
+* Em **Backup**, baixe o JSON com as fichas, vínculos e fotos. Guarde a cópia em local privado. Para restaurar, selecione o JSON, revise a prévia e confirme. O backup inclui a disponibilidade de venda. Os contatos, o perfil e o link público ficam fora do backup. Fichas com o mesmo identificador são preservadas. Um código em uso por outra planta interrompe a importação. Se o processo parar, atualize e importe o arquivo outra vez.
 * Imagens ausentes são sinalizadas. Recupere o arquivo na lixeira do Drive e atualize. Uma cópia parcial pode não conter todos os dados. Restaurar não substitui fotos de fichas existentes.
 * Excluir uma ficha move o JSON para a lixeira. As fotos continuam no Drive. Evite mover ou renomear arquivos da pasta. Se uma ficha inválida bloquear edições, confira o arquivo indicado no Drive e atualize.
 * **Sair** recarrega a página e descarta a sessão local. A autorização pode ser revogada nas configurações da Conta Google.
@@ -24,6 +35,17 @@ A hospedagem usa GitHub Pages a partir da raiz de main. Mantenha o mesmo projeto
 
 Os fontes ficam em src. Para gerar app.js em um ambiente de desenvolvimento com React, React DOM, Lucide React e esbuild, execute:
 
+    npx esbuild src/viewer.tsx --bundle --minify --jsx=automatic --outfile=catalogo.js
     npx esbuild src/main.tsx --bundle --minify --jsx=automatic --outfile=app.js
 
-Atualize a versão dos recursos no index.html ao publicar. Verifique a demonstração e teste separadamente uma coleção de teste nos dois dispositivos.
+Atualize a versão dos recursos em index.html e catalogo.html ao publicar. Verifique a demonstração e teste separadamente uma coleção de teste nos dois dispositivos.
+
+## Compatibilidade e isolamento
+
+- Não há migração em lote. O aplicativo mantém o cliente OAuth, o escopo drive.file, o marcador de pasta carnidex=v1, os arquivos *.planta.json e as referências fileId dos JPEGs. As fichas antigas sem aVenda são lidas como indisponíveis. Uma edição salva o booleano na ficha correspondente e conserva campos adicionais. Fotos removidas da ficha continuam no Drive.
+- O arquivo privado perfil.carnidex.json não tem o sufixo das fichas. Só é gravado ao salvar o perfil. Duplicatas ou dados de perfil inválidos não provocam substituição automática.
+- A publicação usa importação CSV do Drive em uma planilha independente no Meu Drive, identificada por uma propriedade privada do app. O único acesso criado é anyone/reader com allowFileDiscovery=false. A aplicação valida propriedade, tipo e permissões antes de atualizar ou revogar o acesso. Nunca divulgue a pasta original.
+- O visualizador é compilado à parte. Lê intervalos da planilha via Google Visualization, sem cookies, token, chave de API ou execução de conteúdo recebido. Os blocos são versionados e têm prefixos fixos. Imagens são recodificadas em JPEG de até 640 px. A cópia codificada admite até 2.400 blocos de 32.000 caracteres (cerca de 76 MB) e está sujeita às cotas do Google. Um perfil corporativo pode ter restrições ao compartilhamento.
+- Referências técnicas [Conversão de arquivos no Drive](https://developers.google.com/workspace/drive/api/guides/manage-uploads), [Permissões](https://developers.google.com/workspace/drive/api/guides/manage-sharing) e [Acesso de leitura à planilha](https://developers.google.com/chart/interactive/docs/spreadsheets).
+
+Para verificar os dois pacotes fora do Drive, use Node 24 com linkedom e sharp instalados e execute node src/offline.cjs. Os dados e respostas do Google são simulados.
