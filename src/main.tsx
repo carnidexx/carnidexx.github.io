@@ -1,10 +1,12 @@
+import {ContactLinks,SocialIcon} from './Contacts'
+import {hasSession} from './session'
 import {createRoot} from 'react-dom/client'
 import {useState,useEffect,useRef,useMemo} from 'react'
 import {Network,LayoutGrid,Search,Plus,SlidersHorizontal,Rows3,Download,Camera,X,Flower2,Pencil,Trash2,Star,BookOpen,Check} from 'lucide-react'
-import {saveProfile,login,load,saveDrive,versionOf,photoUrl,exportCopy,DriveError} from './drive'
+import {saveProfile,login,logout,resumeLogin,load,saveDrive,versionOf,photoUrl,exportCopy,DriveError} from './drive'
 import {Listing,currentListing,publish,publicLink,revoke} from './sharing'
 import {samples} from './demo'
-import {blank,emptyProfile,type Profile,title,contacts,types,statuses,dateTypes,fold,byCode,nextCode,matches,cross,parents,planImport,type Photo,type Plant} from './catalog'
+import {blank,emptyProfile,type Profile,title,types,statuses,dateTypes,fold,byCode,nextCode,matches,cross,parents,planImport,type Photo,type Plant} from './catalog'
 
 const today=()=>new Date().toLocaleDateString('sv-SE')
 const time=()=>new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})
@@ -95,7 +97,15 @@ export default function Home(){
   const [profileError,setProfileError]=useState(''), [copied,setCopied]=useState(false)
   const [selling,setSelling]=useState(false)
   const owner=!!account&&!demo
-  const links=owner?contacts(profile):[]
+  const [restoring,setRestoring]=useState(hasSession)
+  const [temporary,setTemporary]=useState(false)
+  const started=useRef(false)
+  useEffect(()=>{
+    if(restoring&&!started.current){
+      started.current=true
+      void sync(true,false,true)
+    }
+  },[])
   const data=demo?samples:rows
   const map=useMemo(()=>new Map(data.map(x=>[x.id,x])),[data])
   const active=map.get(focus)||data[0]
@@ -129,11 +139,11 @@ export default function Home(){
     }else dlg.current?.close()
   },[modal,draft.id])
   useEffect(()=>{
-    if(!dirty&&!busy)return
+    if(restoring||!dirty&&!busy)return
     const leave=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=true}
     window.addEventListener('beforeunload',leave)
     return ()=>window.removeEventListener('beforeunload',leave)
-  },[dirty,busy])
+  },[dirty,busy,restoring])
   function reset(){setSelling(false);setFilter('Todos');setQ('');showFilters(false)}
   function open(p:Plant){set(p);index(0);modalTo('view')}
   function edit(p?:Plant){
@@ -152,11 +162,24 @@ export default function Home(){
     if(t.length)go(t.pop()!,false)
     setTrail(t)
   }
-  async function sync(first=false,reconnect=false){
+  function signOut(){
+    logout()
+    location.reload()
+  }
+  async function sync(first=false,reconnect=false,restore=false){
     if(busy)return
     wait(first?'Conectando…':'Atualizando…');clear();notify('')
     try{
-      const email=first||reconnect?await login(first?'':account):account
+      let email=account
+      if(restore){
+        setRestoring(true)
+        email=await resumeLogin()
+        setTemporary(false)
+      }else if(first||reconnect){
+        const connected=await login(first?'':account)
+        email=connected.email
+        setTemporary(!connected.remembered)
+      }
       const result=await load()
       setRows(result.rows);warn(result.problems)
       setProfile(result.profile);setProfileError(result.profileError)
@@ -179,7 +202,7 @@ export default function Home(){
     }catch(e:any){
       error(e)
       if(reconnect)fail({message:e.message,kind:'auth'})
-    }finally{wait('')}
+    }finally{wait('');setRestoring(false)}
   }
   async function save(remove=false){
     if(!owner||locked||conflict)return
@@ -262,7 +285,7 @@ export default function Home(){
     catch { document.querySelector<HTMLInputElement>('#share-link')?.select();error(Error('Selecione o endereço e use a opção Copiar do aparelho.')) }
   }
   function profileField(k:keyof Profile,name:string,hint:string) {
-    return <label>{name}<input type="text" value={input[k]} placeholder={hint} maxLength={k==='nome'?80:250} autoCapitalize="none"
+    return <label>{k==='nome'?name:<span className="socialLabel"><SocialIcon name={name}/>{name}</span>}<input type="text" value={input[k]} placeholder={hint} maxLength={k==='nome'?80:250} autoCapitalize="none"
       autoComplete="off" disabled={!!busy} onChange={e=>{mark(true);setInput({...input,[k]:e.target.value})}}/></label>
   }
   async function backup(){
@@ -357,6 +380,14 @@ export default function Home(){
     {account&&(modal||failure.kind==='conflict')&&['conflict','auth'].includes(failure.kind)&&<button type="button" className="outline" disabled={!!busy}
       onClick={()=>{if(modal!=='profile'||!dirty||confirm('Substituir o perfil em edição pelos dados atuais do Drive?'))sync(false,failure.kind==='auth')}}>{failure.kind==='auth'?'Reconectar ao Google':modal==='edit'?'Atualizar e manter rascunho':'Atualizar do Drive'}</button>}
   </div>
+  if(!account&&!demo&&(restoring||failure.message&&hasSession()))return <main className="login">
+    <img src="./plant2.jpg" alt="Sarracenia"/><h1>CarniDex</h1>
+    {restoring?<p role="status">Atualizando sua coleção do Drive…</p>:<>
+      {feedback}
+      <button className="primary" onClick={()=>sync(true,false,true)}>Tentar novamente</button>
+      <button className="outline" onClick={signOut}>Sair</button>
+    </>}
+  </main>
   if(!account&&!demo)return <main className="login">
     <img src="./plant2.jpg" alt="Sarracenia"/><h1>CarniDex</h1>
     <p>Organize suas carnívoras no Google Drive e compartilhe um catálogo com fotos, genealogia e plantas à venda.</p>
@@ -379,17 +410,17 @@ export default function Home(){
         <div className="account"><span>{account}</span>
           <span role="status" className="syncinfo">{busy||<><Check/>{notice||'Atualizado do Drive'} · {last}</>}</span>
           <button disabled={!!busy} onClick={()=>sync(false,failure.kind==='auth')}>{failure.kind==='auth'?'Reconectar':'Atualizar do Drive'}</button>
-          <button disabled={!!busy} onClick={()=>location.reload()}>Sair</button>
+          <button disabled={!!busy} onClick={signOut}>Sair</button>
         </div>}
       {!modal&&feedback}
+      {owner&&temporary&&<p className="warning">Este navegador não conseguiu guardar a sessão da aba. Ao recarregar, entre novamente com o Google.</p>}
       {!!problems.length&&<p role="alert">Leitura parcial. Confira {problems.slice(0,3).join(', ')} no Drive e atualize para voltar a editar.</p>}
       {owner&&profileError&&<p role="alert">{profileError}</p>}
       {owner&&shareError&&<p role="alert">Não foi possível verificar o link público. {shareError} Atualize do Drive.</p>}
       {owner&&listing?.stale&&<p className="warning">O link pode estar desatualizado. Atualize do Drive e use Compartilhar para atualizar o link.</p>}
       <div className="heading"><div className="identity">
         <h1>{tree?'Árvore genealógica':demo?'Coleção de exemplo':title(profile)}</h1>
-        {!!links.length&&<div className="contacts">{links.map(({name,href})=>
-          <a key={name} href={href} target="_blank" rel="noopener noreferrer">{name}<span aria-hidden="true">↗</span></a>)}</div>}
+        {owner&&<ContactLinks profile={profile}/>}
       </div>
       {owner&&<div className="collectionActions">
         <button className="outline" disabled={!!busy||!!profileError} onClick={()=>{setInput(profile);modalTo('profile')}}><Pencil/>Personalizar</button>
@@ -474,7 +505,7 @@ export default function Home(){
         <small className="eyebrow">{draft.codigo} · {draft.tipo} · {demo?'Exemplo ilustrativo':draft.status}</small>
         <h2 id="dialog-title">{draft.nome}</h2>
         {draft.aVenda&&<div className="offer"><span className="sale">À venda</span>{owner&&profile.whatsapp&&
-          <a target="_blank" rel="noopener noreferrer" href={'https://wa.me/'+profile.whatsapp.slice(1)+'?text='+encodeURIComponent('Olá! Tenho interesse em '+draft.nome+' ('+draft.codigo+'). Ainda está à venda?')}>Consultar pelo WhatsApp ↗</a>}</div>}
+          <a target="_blank" rel="noopener noreferrer" href={'https://wa.me/'+profile.whatsapp.slice(1)+'?text='+encodeURIComponent('Olá! Tenho interesse em '+draft.nome+' ('+draft.codigo+'). Ainda está à venda?')}><SocialIcon name="WhatsApp"/>Consultar pelo WhatsApp ↗</a>}</div>}
         {draft.fotos[idx]&&<>
           <Picture revision={revision} photo={draft.fotos[idx]} name={draft.nome} kind="hero"/>
           <div className="photometa"><small>{date(draft.fotos[idx].date)}</small><small>{idx+1} de {draft.fotos.length}</small></div>

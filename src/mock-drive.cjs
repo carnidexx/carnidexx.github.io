@@ -51,7 +51,7 @@ async function handle(route,guest) {
   }
   assert.equal(guest,false,'The viewer does not access Google login or private services')
   if(url.hostname==='accounts.google.com')return route.fulfill({contentType:'application/javascript',body:
-    'window.google={accounts:{oauth2:{initTokenClient:({callback})=>({requestAccessToken:()=>callback({access_token:"fake"})})}}}'})
+    'window.google={accounts:{oauth2:{initTokenClient:({callback})=>({requestAccessToken:()=>callback({access_token:"fake",expires_in:3599})})}}}'})
   assert.equal(url.hostname,'www.googleapis.com')
   assert.equal(req.headers().authorization,'Bearer fake')
   if(url.pathname.endsWith('/about'))return json({user:{emailAddress:'private@example.test'}})

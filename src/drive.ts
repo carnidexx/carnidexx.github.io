@@ -1,3 +1,4 @@
+import {forgetSession,readSession,rememberSession} from './session'
 import {emptyProfile,normalize,type Profile,readPlant,validJpeg,validate,type Photo,type Plant} from './catalog'
 export const base='https://www.googleapis.com/drive/v3/files'
 type FileInfo={id:string,name:string,version:string}
@@ -22,6 +23,7 @@ async function request(url:string, init:RequestInit={}, auth=token) {
   let r:Response
   try{ r=await fetch(url,{...init,headers:{...init.headers,Authorization:'Bearer '+auth},cache:'no-store'}) }
   catch{throw new DriveError('Sem conexão com o Drive. Confira sua internet e tente novamente.')}
+  if(r.status===401&&auth===token)logout()
   if(!r.ok)throw errorFor(r.status)
   return r
 }
@@ -40,7 +42,31 @@ export async function list<T=FileInfo>(q:string,fields='id,version,name') {
     params.set('pageToken',page.nextPageToken)
   }
 }
-export function login(expected=''):Promise<string>{
+export function logout(){
+  token=''
+  forgetSession()
+}
+async function accountOf(access:string){
+  const info=await (await request('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)',{},access)).json()
+  const email=info.user?.emailAddress
+  if(typeof email!=='string'||!email)throw new DriveError('Não foi possível confirmar a conta do Drive.','auth')
+  return email
+}
+export async function resumeLogin(){
+  const saved=await readSession()
+  if(!saved)throw errorFor(401)
+  try{
+    // No collection requests until Google confirms the original account.
+    const email=await accountOf(saved.access)
+    if(email!==saved.email||saved.expires<=Date.now())throw errorFor(401)
+    token=saved.access
+    return email
+  }catch(e){
+    if(e instanceof DriveError&&e.kind==='auth')logout()
+    throw e
+  }
+}
+export function login(expected=''):Promise<{email:string,remembered:boolean}>{
   return new Promise((resolve,reject)=>{
     const w=window as any
     if(!w.CARNIDEX_CLIENT_ID||!w.google?.accounts?.oauth2)return reject(Error('Aguarde o Google carregar e tente novamente.'))
@@ -49,12 +75,13 @@ export function login(expected=''):Promise<string>{
       error_callback:()=>reject(Error('Login interrompido.')),callback:async(r:any)=>{
         if(!r.access_token)return reject(Error('Acesso não autorizado.'))
         try{
-          const info=await (await request('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)',{},r.access_token)).json()
-          const email=info.user.emailAddress
-          if(!email||expected&&email!==expected)throw Error('Use a mesma conta da coleção para continuar.')
+          const expires=Date.now()+Number(r.expires_in)*1000
+          const email=await accountOf(r.access_token)
+          if(expected&&email!==expected)throw Error('Use a mesma conta da coleção para continuar.')
           token=r.access_token
           if(!expected){folder='';profileFile=undefined;savedProfile=undefined;meta.clear();cache.clear();index=[];sent=new WeakMap();clearPhotos()}
-          resolve(email)
+          const remembered=await rememberSession({access:token,email,expires})
+          resolve({email,remembered})
         }catch(e){reject(e)}
       }
     }).requestAccessToken({prompt:'select_account'})

@@ -9,9 +9,37 @@ const vm=require('node:vm')
 const sharp=require('sharp')
 const {setTimeout:pause}=require('node:timers/promises')
 const js=(p)=>fs.readFileSync(path.resolve(__dirname,'..',p),'utf8')
-async function render(url,guest=false) {
+// Separate document lifetimes, shared tab storage and real Web Crypto.
+// The in-memory key store emulates IndexedDB's structured clone.
+function tabState(){
+  const storage=new Map(),keys=new Map()
+  return {
+    storage,keys,logins:0,reloads:0,requests:[],
+    sessionStorage:{
+      getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)
+    },
+    indexedDB:{open(){
+      const req={}
+      req.result={close(){},transaction(){
+        const tx={objectStore:()=>({
+          get(k){
+            const read={result:structuredClone(keys.get(k))}
+            queueMicrotask(()=>{read.onsuccess();tx.oncomplete()})
+            return read
+          },
+          add(v,k){assert.equal(keys.has(k),false);keys.set(k,structuredClone(v))}
+        })}
+        return tx
+      }}
+      queueMicrotask(()=>req.onsuccess())
+      return req
+    }}
+  }
+}
+async function render(url,guest=false,tab=tabState()) {
   const {window:win,document}=parseHTML(js(guest?'catalogo.html':'index.html'))
   const location=new URL(url)
+  location.reload=()=>tab.reloads++
   document.oninput=null
   const create=document.createElement.bind(document)
   const stubphoto=await sharp(photos[0].body).resize({width:360}).jpeg().toBuffer()
@@ -22,6 +50,8 @@ async function render(url,guest=false) {
     return el
   }
   let fake={
+    sessionStorage:tab.sessionStorage,indexedDB:tab.indexedDB,
+    Date:class extends Date{static now(){return Date.now()+(tab.advance||0)}},
     window:null,document,console,location,URL,URLSearchParams,navigator:{userAgent:'node'},HTMLElement:win.HTMLElement,
     Image:class Image{width=800;height=650;async decode(){}},Node:win.Node,
     HTMLIFrameElement:win.HTMLIFrameElement,Blob,Event:win.Event,
@@ -30,6 +60,12 @@ async function render(url,guest=false) {
     scrollTo(){},alert(t){throw Error(t)},confirm(){return true},addEventListener(){},removeEventListener(){},
     async fetch(input,opts={}) {
       const u=String(input)
+      if(u.startsWith('https://www.googleapis.com/')){
+        tab.requests.push(u)
+        if(tab.offline)throw Error('Offline')
+        if(tab.denied)return new Response('',{status:401})
+        if(tab.other&&u.includes('/about?'))return Response.json({user:{emailAddress:'another@example.test'}})
+      }
       if(u.startsWith('blob:')||u.startsWith('data:'))return fetch(u,opts)
       if(u.startsWith('https://docs.google.com/'))assert.equal(opts.credentials,'omit')
       const payload=typeof opts.body==='string'?Buffer.from(opts.body):opts.body?Buffer.from(await opts.body.arrayBuffer()):null
@@ -44,7 +80,7 @@ async function render(url,guest=false) {
   const context=vm.createContext(fake)
   if(!guest) {
     vm.runInContext(js('config.js'),context)
-    fake.google={accounts:{oauth2:{initTokenClient:({callback})=>({requestAccessToken:()=>callback({access_token:'fake'})})}}}
+    fake.google={accounts:{oauth2:{initTokenClient:({callback})=>({requestAccessToken:()=>{tab.logins++;callback({access_token:'fake',expires_in:'3599'})}})}}}
   }
   vm.runInContext(js(guest?'catalogo.js':'app.js'),context)
   const all=selector=>[...document.querySelectorAll(selector)]
@@ -73,23 +109,93 @@ async function render(url,guest=false) {
   await pause(80)
   return {el,all,click,fill,submit,until,document,win,fake,context}
 }
+async function checkReload(){
+  const tab=tabState()
+  const login=async t=>{
+    const initial=await render(home,false,t)
+    await initial.click('Entrar com Google')
+    await initial.until(()=>initial.el('button','Sair'))
+    return initial
+  }
+  const original=await login(tab)
+  assert.equal(tab.storage.size,1)
+  assert.equal(tab.keys.size,1)
+  assert.equal([...tab.keys.values()][0].extractable,false)
+  const [slot,value]=[...tab.storage][0]
+  assert(!value.includes('private@example.test')&&!value.includes('fake'))
+  const other=await render(home)
+  assert(other.el('button','Entrar com Google'))
+  const oldRecord=plants[0].body
+  plants[0].body=JSON.stringify({...JSON.parse(oldRecord),nome:'Atualizada em outro aparelho'})
+  increment(plants[0])
+  tab.requests=[]
+  const reloaded=await render(home,false,tab)
+  await reloaded.until(()=>reloaded.el('button','Sair'))
+  assert(reloaded.el('button','Abrir Atualizada em outro aparelho'))
+  assert(tab.requests[0].includes('/about?'))
+  assert.equal(tab.logins,1)
+  plants[0].body=oldRecord
+  increment(plants[0])
+  tab.offline=true
+  const retry=await render(home,false,tab)
+  await retry.until(()=>retry.el('button','Tentar novamente'))
+  assert(!retry.el('button','Nova planta'))
+  tab.offline=false
+  await retry.click('Tentar novamente')
+  await retry.until(()=>retry.el('button','Sair'))
+  assert.equal(tab.logins,1)
+  await retry.click('Sair')
+  assert.equal(tab.storage.size,0)
+  assert.equal(tab.reloads,1)
+  assert((await render(home,false,tab)).el('button','Entrar com Google'))
+  console.log('OK F5 atualiza sem novo login, aba separada, recuperação da conexão e Sair')
+  for(const cause of ['expired','invalid','denied','other']){
+    const t=tabState()
+    await login(t)
+    t.requests=[]
+    if(cause==='expired')t.advance=3600*1000
+    if(cause==='invalid')t.storage.set(slot,'invalid')
+    t[cause]=true
+    const after=await render(home,false,t)
+    await after.until(()=>after.el('button','Entrar com Google'))
+    assert.equal(t.storage.size,0)
+    assert.equal(t.requests.length,cause==='other'||cause==='denied'?1:0)
+    assert.equal(t.logins,1)
+    assert.equal(after.all('article').length,0)
+  }
+  const blocked=tabState()
+  blocked.indexedDB=undefined
+  const temporary=await login(blocked)
+  assert(temporary.el('.warning'))
+  assert.equal(blocked.storage.size,0)
+  assert.equal(writes.length,0)
+  console.log('OK expiração, sessão inválida, permissão revogada, conta diferente e armazenamento bloqueado')
+}
 async function run(){
+  await checkReload()
   const demo=await render(home+'catalogo.html#exemplo',true)
   assert.equal(demo.all('article').length,4)
   await demo.click(demo.el('.forSale'))
   assert.equal(demo.all('article').length,2)
   assert.equal(guestRequests.length,0)
-  let a=await render(home)
+  const tab=tabState()
+  let a=await render(home,false,tab)
   await a.click('Entrar com Google')
   await a.until(()=>a.el('button','Personalizar'))
   assert.equal(a.all('article').length,4)
   assert.equal(writes.length,0)
   await a.click('Personalizar')
+  assert.equal(a.all('.socialLabel .socialIcon').length,3)
   await a.fill('Nome da coleção','Coleção do Cerrado')
   await a.fill('WhatsApp','(67) 99999-1234')
   await a.fill('Instagram','@carnis.test')
   await a.submit()
   assert.equal(a.el('h1').textContent,'Coleção do Cerrado')
+  assert.equal(a.all('.contacts a .socialIcon').length,2)
+  a=await render(home,false,tab)
+  await a.until(()=>a.el('button','Sair'))
+  assert.equal(a.all('.contacts a .socialIcon').length,2)
+  assert.equal(tab.logins,1)
   assert.deepEqual(old,plants.map(p=>p.body))
   assert.equal(writes.length,1)
   await a.click('Abrir Sarracenia × moorei')
@@ -104,7 +210,11 @@ async function run(){
   await a.click('Publicar e gerar link')
   await a.until(()=>a.el('#share-link'))
   const link=a.el('#share-link').value
-  let b=await render(link,true)
+  const privateRequests=tab.requests.length
+  let b=await render(link,true,tab)
+  assert.equal(tab.requests.length,privateRequests)
+  assert.equal(tab.storage.size,1)
+  assert.equal(b.all('.contacts .socialIcon[aria-hidden=true]').length,2)
   assert.equal(b.all('article').length,4)
   assert.equal(b.all('form,input:not([type=search])').length,0)
   assert.equal(b.all('.contacts a').length,2)
@@ -123,6 +233,7 @@ async function run(){
   assert.equal(b.all('article').length,1)
   await b.click('Lista')
   await b.click('Abrir Sarracenia × moorei')
+  assert.equal(b.all('dialog .offer a .socialIcon').length,1)
   assert.equal(b.all('dialog .thumb').length,2)
   await b.click(b.all('dialog .thumb')[1])
   assert(b.el('dialog').textContent.includes('11/01/2026'))
@@ -151,6 +262,7 @@ async function run(){
   b=await render(link,true)
   assert.equal(b.all('.contacts a').length,1)
   assert.equal(b.el('.contacts a').href,'https://www.tiktok.com/@cerrado')
+  assert.equal(b.all('.contacts .socialIcon').length,1)
   console.log('OK vendas e atualização de redes sociais')
   await a.click('Atualizar do Drive')
   await a.click('Compartilhar')

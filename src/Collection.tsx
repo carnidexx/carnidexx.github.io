@@ -1,18 +1,13 @@
+import {ContactLinks,SocialIcon} from './Contacts'
 import {ReactNode, useState, useEffect, useRef} from 'react'
 import {Network,LayoutGrid,Search,SlidersHorizontal,Rows3,X,Flower2,Check} from 'lucide-react'
-import {byCode, parents as parentIds, cross, matches, contacts, date, Plant, Profile, title} from './catalog'
+import {byCode, parents as parentIds, cross, matches, date, Plant, Profile, title} from './catalog'
 
 function PhotoBox({p}:{p:Plant}) {
   return p.fotos[0]?.url ? <img loading="lazy" src={p.fotos[0].url} alt={p.nome}/> :
     <div className="placeholder"><Flower2/>{p.fotos.length>0 && <small>Carregando foto…</small>}</div>
 }
 function Sale() {return <span className="sale">À venda</span>}
-function ContactLinks({profile}:{profile:Profile}) {
-  const links=contacts(profile)
-  if(!links.length)return null
-  return <div className="contacts">{links.map(({name,href})=>
-    <a key={name} href={href} target="_blank" rel="noopener noreferrer">{name}<span aria-hidden="true">↗</span></a>)}</div>
-}
 export function Dialog({children,close,busy=false}:{children:ReactNode,close:()=>void,busy?:boolean}) {
   const ref=useRef<HTMLDialogElement>(null)
   useEffect(()=>{
@@ -132,7 +127,7 @@ export function Collection({rows,profile,demo,updated,header,tools}:Props) {
       <small>{active.codigo} · {active.tipo} · {demo?'Exemplo ilustrativo':active.status}</small>
       <h2>{active.nome}</h2>
       {active.aVenda&&<div className="offer"><Sale/>{profile.whatsapp&&
-        <a target="_blank" rel="noopener noreferrer" href={'https://wa.me/'+profile.whatsapp.slice(1)+'?text='+encodeURIComponent('Olá! Tenho interesse em '+active.nome+' ('+active.codigo+'). Ainda está à venda?')}>Consultar pelo WhatsApp ↗</a>}</div>}
+        <a target="_blank" rel="noopener noreferrer" href={'https://wa.me/'+profile.whatsapp.slice(1)+'?text='+encodeURIComponent('Olá! Tenho interesse em '+active.nome+' ('+active.codigo+'). Ainda está à venda?')}><SocialIcon name="WhatsApp"/>Consultar pelo WhatsApp ↗</a>}</div>}
       {photo?.url?<><img className="hero" src={photo.url} alt={active.nome}/><small>{date(photo.date)}</small>
         {active.fotos.length>1&&<div className="chips">{active.fotos.map((f,i)=><button key={i} disabled={!f.url} onClick={()=>index(i)}>
           {f.url?<img className="thumb" src={f.url} alt={'Foto '+(i+1)}/>:<small>Carregando…</small>}</button>)}</div>}</>:photo&&<p>Carregando foto…</p>}
