@@ -423,6 +423,140 @@ async function readCatalog(id, show) {
 }
 
 })(modules["./publicData"],resolve);
+modules["./Contacts"]={};
+((exports,require)=>{
+"use strict";
+
+Object.defineProperty(exports, "__esModule", {
+  value: true
+});
+exports.ContactLinks = ContactLinks;
+exports.SocialIcon = SocialIcon;
+var _react = require("react");
+var _catalog = require("./catalog");
+var _jsxRuntime = require("react/jsx-runtime");
+const note = 'M13.4 4h3.4c.15 2.5 1.5 4.1 4.2 4.6V12a9.3 9.3 0 0 1-4.2-1.5v5.6a5.85 5.85 0 1 1-5.05-5.8v3.5a2.48 2.48 0 1 0 1.65 2.34Z';
+function SocialIcon({
+  name
+}) {
+  const id = (0, _react.useId)();
+  return (0, _jsxRuntime.jsx)("svg", {
+    className: "socialIcon",
+    viewBox: "0 0 24 24",
+    "aria-hidden": "true",
+    focusable: "false",
+    children: name === 'Instagram' ? (0, _jsxRuntime.jsxs)(_jsxRuntime.Fragment, {
+      children: [(0, _jsxRuntime.jsx)("defs", {
+        children: (0, _jsxRuntime.jsxs)("radialGradient", {
+          id: id,
+          cx: "23%",
+          cy: "104%",
+          r: "117%",
+          children: [(0, _jsxRuntime.jsx)("stop", {
+            stopColor: "#ffda57"
+          }), (0, _jsxRuntime.jsx)("stop", {
+            offset: ".29",
+            stopColor: "#ff7130"
+          }), (0, _jsxRuntime.jsx)("stop", {
+            offset: ".56",
+            stopColor: "#ed2066"
+          }), (0, _jsxRuntime.jsx)("stop", {
+            offset: ".8",
+            stopColor: "#b31daf"
+          }), (0, _jsxRuntime.jsx)("stop", {
+            offset: "1",
+            stopColor: "#5d48d4"
+          })]
+        })
+      }), (0, _jsxRuntime.jsx)("rect", {
+        width: "24",
+        height: "24",
+        rx: "6.4",
+        fill: 'url(#' + id + ')'
+      }), (0, _jsxRuntime.jsxs)("g", {
+        fill: "none",
+        stroke: "#fff",
+        children: [(0, _jsxRuntime.jsx)("rect", {
+          x: "4.3",
+          y: "4.3",
+          width: "15.4",
+          height: "15.4",
+          rx: "4.8"
+        }), (0, _jsxRuntime.jsx)("circle", {
+          cx: "12",
+          cy: "12",
+          r: "3.8"
+        })]
+      }), (0, _jsxRuntime.jsx)("circle", {
+        cx: "17",
+        cy: "7",
+        r: "1.1",
+        fill: "#fff"
+      })]
+    }) : name === 'TikTok' ? (0, _jsxRuntime.jsxs)(_jsxRuntime.Fragment, {
+      children: [(0, _jsxRuntime.jsx)("rect", {
+        width: "24",
+        height: "24",
+        rx: "6.4",
+        fill: "#101012"
+      }), (0, _jsxRuntime.jsxs)("g", {
+        transform: "translate(.6 .4) scale(.92)",
+        children: [(0, _jsxRuntime.jsx)("path", {
+          fill: "#25f4ee",
+          transform: "translate(-.95 -.8)",
+          d: note
+        }), (0, _jsxRuntime.jsx)("path", {
+          fill: "#fe2c55",
+          transform: "translate(.95 .8)",
+          d: note
+        }), (0, _jsxRuntime.jsx)("path", {
+          fill: "#fff",
+          d: note
+        })]
+      })]
+    }) : name === 'WhatsApp' ? (0, _jsxRuntime.jsxs)(_jsxRuntime.Fragment, {
+      children: [(0, _jsxRuntime.jsx)("rect", {
+        width: "24",
+        height: "24",
+        rx: "6.4",
+        fill: "#16b95a"
+      }), (0, _jsxRuntime.jsx)("path", {
+        fill: "none",
+        stroke: "#fff",
+        strokeWidth: "1.65",
+        d: "M4 20.2l1.2-4.1A8 8 0 1 1 8 19.1Z"
+      }), (0, _jsxRuntime.jsx)("path", {
+        fill: "#fff",
+        d: "M9 7.6c.3 0 .5.1.62.4l.92 2.07c.1.25.06.4-.1.62l-.72.91c-.11.15-.12.25-.02.43.78 1.35 1.77 2.12 3.07 2.7.2.09.34.07.49-.12l.96-1.2c.14-.18.31-.21.53-.12l2.11 1c.24.12.3.24.26.51-.22 1.49-1.29 2.12-2.49 2.12-1.66 0-4.52-1.63-6.26-4.04-.81-1.11-1.32-2.13-1.24-3.2.06-.95.68-1.78 1.13-2 .2-.09.5-.08.74-.08Z"
+      })]
+    }) : null
+  });
+}
+function ContactLinks({
+  profile
+}) {
+  const links = (0, _catalog.contacts)(profile);
+  if (!links.length) return null;
+  return (0, _jsxRuntime.jsx)("div", {
+    className: "contacts",
+    children: links.map(({
+      name,
+      href
+    }) => (0, _jsxRuntime.jsxs)("a", {
+      href: href,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      children: [(0, _jsxRuntime.jsx)(SocialIcon, {
+        name: name
+      }), name, (0, _jsxRuntime.jsx)("span", {
+        "aria-hidden": "true",
+        children: "\u2197"
+      })]
+    }, name))
+  });
+}
+
+})(modules["./Contacts"],resolve);
 modules["./Collection"]={};
 ((exports,require)=>{
 "use strict";
@@ -432,6 +566,7 @@ Object.defineProperty(exports, "__esModule", {
 });
 exports.Collection = Collection;
 exports.Dialog = Dialog;
+var _Contacts = require("./Contacts");
 var _react = require("react");
 var _lucideReact = require("lucide-react");
 var _catalog = require("./catalog");
@@ -455,27 +590,6 @@ function Sale() {
   return (0, _jsxRuntime.jsx)("span", {
     className: "sale",
     children: "\xC0 venda"
-  });
-}
-function ContactLinks({
-  profile
-}) {
-  const links = (0, _catalog.contacts)(profile);
-  if (!links.length) return null;
-  return (0, _jsxRuntime.jsx)("div", {
-    className: "contacts",
-    children: links.map(({
-      name,
-      href
-    }) => (0, _jsxRuntime.jsxs)("a", {
-      href: href,
-      target: "_blank",
-      rel: "noopener noreferrer",
-      children: [name, (0, _jsxRuntime.jsx)("span", {
-        "aria-hidden": "true",
-        children: "\u2197"
-      })]
-    }, name))
   });
 }
 function Dialog({
@@ -644,7 +758,7 @@ function Collection({
             children: (0, _catalog.title)(profile)
           }), (0, _jsxRuntime.jsx)("h1", {
             children: tree ? 'Árvore genealógica' : (0, _catalog.title)(profile)
-          }), !tree && (0, _jsxRuntime.jsx)(ContactLinks, {
+          }), !tree && (0, _jsxRuntime.jsx)(_Contacts.ContactLinks, {
             profile: profile
           })]
         })
@@ -815,11 +929,13 @@ function Collection({
         children: active.nome
       }), active.aVenda && (0, _jsxRuntime.jsxs)("div", {
         className: "offer",
-        children: [(0, _jsxRuntime.jsx)(Sale, {}), profile.whatsapp && (0, _jsxRuntime.jsx)("a", {
+        children: [(0, _jsxRuntime.jsx)(Sale, {}), profile.whatsapp && (0, _jsxRuntime.jsxs)("a", {
           target: "_blank",
           rel: "noopener noreferrer",
           href: 'https://wa.me/' + profile.whatsapp.slice(1) + '?text=' + encodeURIComponent('Olá! Tenho interesse em ' + active.nome + ' (' + active.codigo + '). Ainda está à venda?'),
-          children: "Consultar pelo WhatsApp \u2197"
+          children: [(0, _jsxRuntime.jsx)(_Contacts.SocialIcon, {
+            name: "WhatsApp"
+          }), "Consultar pelo WhatsApp \u2197"]
         })]
       }), photo !== null && photo !== void 0 && photo.url ? (0, _jsxRuntime.jsxs)(_jsxRuntime.Fragment, {
         children: [(0, _jsxRuntime.jsx)("img", {

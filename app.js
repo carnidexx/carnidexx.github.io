@@ -423,6 +423,242 @@ async function readCatalog(id, show) {
 }
 
 })(modules["./publicData"],resolve);
+modules["./Contacts"]={};
+((exports,require)=>{
+"use strict";
+
+Object.defineProperty(exports, "__esModule", {
+  value: true
+});
+exports.ContactLinks = ContactLinks;
+exports.SocialIcon = SocialIcon;
+var _react = require("react");
+var _catalog = require("./catalog");
+var _jsxRuntime = require("react/jsx-runtime");
+const note = 'M13.4 4h3.4c.15 2.5 1.5 4.1 4.2 4.6V12a9.3 9.3 0 0 1-4.2-1.5v5.6a5.85 5.85 0 1 1-5.05-5.8v3.5a2.48 2.48 0 1 0 1.65 2.34Z';
+function SocialIcon({
+  name
+}) {
+  const id = (0, _react.useId)();
+  return (0, _jsxRuntime.jsx)("svg", {
+    className: "socialIcon",
+    viewBox: "0 0 24 24",
+    "aria-hidden": "true",
+    focusable: "false",
+    children: name === 'Instagram' ? (0, _jsxRuntime.jsxs)(_jsxRuntime.Fragment, {
+      children: [(0, _jsxRuntime.jsx)("defs", {
+        children: (0, _jsxRuntime.jsxs)("radialGradient", {
+          id: id,
+          cx: "23%",
+          cy: "104%",
+          r: "117%",
+          children: [(0, _jsxRuntime.jsx)("stop", {
+            stopColor: "#ffda57"
+          }), (0, _jsxRuntime.jsx)("stop", {
+            offset: ".29",
+            stopColor: "#ff7130"
+          }), (0, _jsxRuntime.jsx)("stop", {
+            offset: ".56",
+            stopColor: "#ed2066"
+          }), (0, _jsxRuntime.jsx)("stop", {
+            offset: ".8",
+            stopColor: "#b31daf"
+          }), (0, _jsxRuntime.jsx)("stop", {
+            offset: "1",
+            stopColor: "#5d48d4"
+          })]
+        })
+      }), (0, _jsxRuntime.jsx)("rect", {
+        width: "24",
+        height: "24",
+        rx: "6.4",
+        fill: 'url(#' + id + ')'
+      }), (0, _jsxRuntime.jsxs)("g", {
+        fill: "none",
+        stroke: "#fff",
+        children: [(0, _jsxRuntime.jsx)("rect", {
+          x: "4.3",
+          y: "4.3",
+          width: "15.4",
+          height: "15.4",
+          rx: "4.8"
+        }), (0, _jsxRuntime.jsx)("circle", {
+          cx: "12",
+          cy: "12",
+          r: "3.8"
+        })]
+      }), (0, _jsxRuntime.jsx)("circle", {
+        cx: "17",
+        cy: "7",
+        r: "1.1",
+        fill: "#fff"
+      })]
+    }) : name === 'TikTok' ? (0, _jsxRuntime.jsxs)(_jsxRuntime.Fragment, {
+      children: [(0, _jsxRuntime.jsx)("rect", {
+        width: "24",
+        height: "24",
+        rx: "6.4",
+        fill: "#101012"
+      }), (0, _jsxRuntime.jsxs)("g", {
+        transform: "translate(.6 .4) scale(.92)",
+        children: [(0, _jsxRuntime.jsx)("path", {
+          fill: "#25f4ee",
+          transform: "translate(-.95 -.8)",
+          d: note
+        }), (0, _jsxRuntime.jsx)("path", {
+          fill: "#fe2c55",
+          transform: "translate(.95 .8)",
+          d: note
+        }), (0, _jsxRuntime.jsx)("path", {
+          fill: "#fff",
+          d: note
+        })]
+      })]
+    }) : name === 'WhatsApp' ? (0, _jsxRuntime.jsxs)(_jsxRuntime.Fragment, {
+      children: [(0, _jsxRuntime.jsx)("rect", {
+        width: "24",
+        height: "24",
+        rx: "6.4",
+        fill: "#16b95a"
+      }), (0, _jsxRuntime.jsx)("path", {
+        fill: "none",
+        stroke: "#fff",
+        strokeWidth: "1.65",
+        d: "M4 20.2l1.2-4.1A8 8 0 1 1 8 19.1Z"
+      }), (0, _jsxRuntime.jsx)("path", {
+        fill: "#fff",
+        d: "M9 7.6c.3 0 .5.1.62.4l.92 2.07c.1.25.06.4-.1.62l-.72.91c-.11.15-.12.25-.02.43.78 1.35 1.77 2.12 3.07 2.7.2.09.34.07.49-.12l.96-1.2c.14-.18.31-.21.53-.12l2.11 1c.24.12.3.24.26.51-.22 1.49-1.29 2.12-2.49 2.12-1.66 0-4.52-1.63-6.26-4.04-.81-1.11-1.32-2.13-1.24-3.2.06-.95.68-1.78 1.13-2 .2-.09.5-.08.74-.08Z"
+      })]
+    }) : null
+  });
+}
+function ContactLinks({
+  profile
+}) {
+  const links = (0, _catalog.contacts)(profile);
+  if (!links.length) return null;
+  return (0, _jsxRuntime.jsx)("div", {
+    className: "contacts",
+    children: links.map(({
+      name,
+      href
+    }) => (0, _jsxRuntime.jsxs)("a", {
+      href: href,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      children: [(0, _jsxRuntime.jsx)(SocialIcon, {
+        name: name
+      }), name, (0, _jsxRuntime.jsx)("span", {
+        "aria-hidden": "true",
+        children: "\u2197"
+      })]
+    }, name))
+  });
+}
+
+})(modules["./Contacts"],resolve);
+modules["./session"]={};
+((exports,require)=>{
+"use strict";
+
+Object.defineProperty(exports, "__esModule", {
+  value: true
+});
+exports.forgetSession = forgetSession;
+exports.hasSession = hasSession;
+exports.readSession = readSession;
+exports.rememberSession = rememberSession;
+// Only the owner bundle uses this module. The tab keeps an expiring, sealed
+// credential. IndexedDB stores only the browser's non-exportable key.
+const slot = 'carnidex.drive.session.v1';
+const scope = new TextEncoder().encode(slot);
+let expiry;
+function hasSession() {
+  try {
+    return !!sessionStorage.getItem(slot);
+  } catch {
+    return false;
+  }
+}
+function forgetSession() {
+  clearTimeout(expiry);
+  try {
+    sessionStorage.removeItem(slot);
+  } catch {/* Storage can be disabled. */}
+}
+function schedule(expires) {
+  clearTimeout(expiry);
+  expiry = setTimeout(forgetSession, Math.max(0, expires - Date.now()));
+}
+function sessionKey(candidate) {
+  return new Promise((resolve, reject) => {
+    const dbRequest = indexedDB.open('carnidex-device', 1);
+    dbRequest.onupgradeneeded = () => dbRequest.result.createObjectStore('keys');
+    dbRequest.onerror = dbRequest.onblocked = () => reject(Error('Armazenamento indisponível.'));
+    dbRequest.onsuccess = () => {
+      const db = dbRequest.result;
+      try {
+        // Serialize creation across tabs so a concurrent login cannot replace a key.
+        const tx = db.transaction('keys', candidate ? 'readwrite' : 'readonly');
+        const store = tx.objectStore('keys'),
+          read = store.get(slot);
+        read.onsuccess = () => {
+          if (!read.result && candidate) store.add(candidate, slot);
+        };
+        tx.oncomplete = () => read.result || candidate ? resolve(read.result || candidate) : reject(Error('Chave indisponível.'));
+        tx.onabort = () => reject(Error('Falha ao acessar a chave.'));
+      } catch (e) {
+        reject(e);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+const encode = bytes => btoa(String.fromCharCode(...bytes));
+const decode = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+async function rememberSession(data) {
+  forgetSession();
+  if (!Number.isFinite(data.expires) || data.expires <= Date.now()) return false;
+  try {
+    const key = await sessionKey(await crypto.subtle.generateKey({
+      name: 'AES-GCM',
+      length: 256
+    }, false, ['encrypt', 'decrypt']));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const sealed = await crypto.subtle.encrypt({
+      name: 'AES-GCM',
+      iv,
+      additionalData: scope
+    }, key, new TextEncoder().encode(JSON.stringify(data)));
+    sessionStorage.setItem(slot, encode(iv) + '.' + encode(new Uint8Array(sealed)));
+    schedule(data.expires);
+    return true;
+  } catch {
+    return false;
+  } // Keep the live login usable even with browser storage blocked.
+}
+async function readSession() {
+  try {
+    var _sessionStorage$getIt;
+    const parts = (_sessionStorage$getIt = sessionStorage.getItem(slot)) === null || _sessionStorage$getIt === void 0 ? void 0 : _sessionStorage$getIt.split('.');
+    if (!parts || parts.length !== 2) throw Error();
+    const bytes = await crypto.subtle.decrypt({
+      name: 'AES-GCM',
+      iv: decode(parts[0]),
+      additionalData: scope
+    }, await sessionKey(), decode(parts[1]));
+    const data = JSON.parse(new TextDecoder().decode(bytes));
+    if (typeof (data === null || data === void 0 ? void 0 : data.access) !== 'string' || !data.access || typeof data.email !== 'string' || !data.email || !Number.isFinite(data.expires) || data.expires <= Date.now()) throw Error();
+    schedule(data.expires);
+    return data;
+  } catch {
+    forgetSession();
+    return null;
+  }
+}
+
+})(modules["./session"],resolve);
 modules["./drive"]={};
 ((exports,require)=>{
 "use strict";
@@ -439,13 +675,16 @@ exports.folderId = folderId;
 exports.list = list;
 exports.load = load;
 exports.login = login;
+exports.logout = logout;
 exports.photoUrl = photoUrl;
 exports.pool = pool;
+exports.resumeLogin = resumeLogin;
 exports.revision = revision;
 exports.saveDrive = saveDrive;
 exports.saveProfile = saveProfile;
 exports.upload = upload;
 exports.versionOf = versionOf;
+var _session = require("./session");
 var _catalog = require("./catalog");
 const base = exports.base = 'https://www.googleapis.com/drive/v3/files';
 const profileName = 'perfil.carnidex.json';
@@ -487,6 +726,7 @@ async function request(url, init = {}, auth = token) {
   } catch {
     throw new DriveError('Sem conexão com o Drive. Confira sua internet e tente novamente.');
   }
+  if (r.status === 401 && auth === token) logout();
   if (!r.ok) throw errorFor(r.status);
   return r;
 }
@@ -509,6 +749,31 @@ async function list(q, fields = 'id,version,name') {
     params.set('pageToken', page.nextPageToken);
   }
 }
+function logout() {
+  token = '';
+  (0, _session.forgetSession)();
+}
+async function accountOf(access) {
+  var _info$user;
+  const info = await (await request('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)', {}, access)).json();
+  const email = (_info$user = info.user) === null || _info$user === void 0 ? void 0 : _info$user.emailAddress;
+  if (typeof email !== 'string' || !email) throw new DriveError('Não foi possível confirmar a conta do Drive.', 'auth');
+  return email;
+}
+async function resumeLogin() {
+  const saved = await (0, _session.readSession)();
+  if (!saved) throw errorFor(401);
+  try {
+    // No collection requests until Google confirms the original account.
+    const email = await accountOf(saved.access);
+    if (email !== saved.email || saved.expires <= Date.now()) throw errorFor(401);
+    token = saved.access;
+    return email;
+  } catch (e) {
+    if (e instanceof DriveError && e.kind === 'auth') logout();
+    throw e;
+  }
+}
 function login(expected = '') {
   return new Promise((resolve, reject) => {
     var _w$google;
@@ -521,9 +786,9 @@ function login(expected = '') {
       callback: async r => {
         if (!r.access_token) return reject(Error('Acesso não autorizado.'));
         try {
-          const info = await (await request('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)', {}, r.access_token)).json();
-          const email = info.user.emailAddress;
-          if (!email || expected && email !== expected) throw Error('Use a mesma conta da coleção para continuar.');
+          const expires = Date.now() + Number(r.expires_in) * 1000;
+          const email = await accountOf(r.access_token);
+          if (expected && email !== expected) throw Error('Use a mesma conta da coleção para continuar.');
           token = r.access_token;
           if (!expected) {
             folder = '';
@@ -535,7 +800,15 @@ function login(expected = '') {
             sent = new WeakMap();
             clearPhotos();
           }
-          resolve(email);
+          const remembered = await (0, _session.rememberSession)({
+            access: token,
+            email,
+            expires
+          });
+          resolve({
+            email,
+            remembered
+          });
         } catch (e) {
           reject(e);
         }
@@ -1122,6 +1395,8 @@ Object.defineProperty(exports, "__esModule", {
   value: true
 });
 exports.default = Home;
+var _Contacts = require("./Contacts");
+var _session = require("./session");
 var _client = require("react-dom/client");
 var _react = require("react");
 var _lucideReact = require("lucide-react");
@@ -1316,7 +1591,15 @@ function Home() {
     [copied, setCopied] = (0, _react.useState)(false);
   const [selling, setSelling] = (0, _react.useState)(false);
   const owner = !!account && !demo;
-  const links = owner ? (0, _catalog.contacts)(profile) : [];
+  const [restoring, setRestoring] = (0, _react.useState)(_session.hasSession);
+  const [temporary, setTemporary] = (0, _react.useState)(false);
+  const started = (0, _react.useRef)(false);
+  (0, _react.useEffect)(() => {
+    if (restoring && !started.current) {
+      started.current = true;
+      void sync(true, false, true);
+    }
+  }, []);
   const data = demo ? _demo.samples : rows;
   const map = (0, _react.useMemo)(() => new Map(data.map(x => [x.id, x])), [data]);
   const active = map.get(focus) || data[0];
@@ -1358,14 +1641,14 @@ function Home() {
     } else (_dlg$current4 = dlg.current) === null || _dlg$current4 === void 0 || _dlg$current4.close();
   }, [modal, draft.id]);
   (0, _react.useEffect)(() => {
-    if (!dirty && !busy) return;
+    if (restoring || !dirty && !busy) return;
     const leave = e => {
       e.preventDefault();
       e.returnValue = true;
     };
     window.addEventListener('beforeunload', leave);
     return () => window.removeEventListener('beforeunload', leave);
-  }, [dirty, busy]);
+  }, [dirty, busy, restoring]);
   function reset() {
     setSelling(false);
     setFilter('Todos');
@@ -1408,14 +1691,27 @@ function Home() {
     if (t.length) go(t.pop(), false);
     setTrail(t);
   }
-  async function sync(first = false, reconnect = false) {
+  function signOut() {
+    (0, _drive.logout)();
+    location.reload();
+  }
+  async function sync(first = false, reconnect = false, restore = false) {
     if (busy) return;
     wait(first ? 'Conectando…' : 'Atualizando…');
     clear();
     notify('');
     try {
       var _result$rows$;
-      const email = first || reconnect ? await (0, _drive.login)(first ? '' : account) : account;
+      let email = account;
+      if (restore) {
+        setRestoring(true);
+        email = await (0, _drive.resumeLogin)();
+        setTemporary(false);
+      } else if (first || reconnect) {
+        const connected = await (0, _drive.login)(first ? '' : account);
+        email = connected.email;
+        setTemporary(!connected.remembered);
+      }
       const result = await (0, _drive.load)();
       setRows(result.rows);
       warn(result.problems);
@@ -1468,6 +1764,7 @@ function Home() {
       });
     } finally {
       wait('');
+      setRestoring(false);
     }
   }
   async function save(remove = false) {
@@ -1616,7 +1913,12 @@ function Home() {
   }
   function profileField(k, name, hint) {
     return (0, _jsxRuntime.jsxs)("label", {
-      children: [name, (0, _jsxRuntime.jsx)("input", {
+      children: [k === 'nome' ? name : (0, _jsxRuntime.jsxs)("span", {
+        className: "socialLabel",
+        children: [(0, _jsxRuntime.jsx)(_Contacts.SocialIcon, {
+          name: name
+        }), name]
+      }), (0, _jsxRuntime.jsx)("input", {
         type: "text",
         value: input[k],
         placeholder: hint,
@@ -1835,6 +2137,28 @@ function Home() {
       children: failure.kind === 'auth' ? 'Reconectar ao Google' : modal === 'edit' ? 'Atualizar e manter rascunho' : 'Atualizar do Drive'
     })]
   });
+  if (!account && !demo && (restoring || failure.message && (0, _session.hasSession)())) return (0, _jsxRuntime.jsxs)("main", {
+    className: "login",
+    children: [(0, _jsxRuntime.jsx)("img", {
+      src: "./plant2.jpg",
+      alt: "Sarracenia"
+    }), (0, _jsxRuntime.jsx)("h1", {
+      children: "CarniDex"
+    }), restoring ? (0, _jsxRuntime.jsx)("p", {
+      role: "status",
+      children: "Atualizando sua cole\xE7\xE3o do Drive\u2026"
+    }) : (0, _jsxRuntime.jsxs)(_jsxRuntime.Fragment, {
+      children: [feedback, (0, _jsxRuntime.jsx)("button", {
+        className: "primary",
+        onClick: () => sync(true, false, true),
+        children: "Tentar novamente"
+      }), (0, _jsxRuntime.jsx)("button", {
+        className: "outline",
+        onClick: signOut,
+        children: "Sair"
+      })]
+    })]
+  });
   if (!account && !demo) return (0, _jsxRuntime.jsxs)("main", {
     className: "login",
     children: [(0, _jsxRuntime.jsx)("img", {
@@ -1923,10 +2247,13 @@ function Home() {
           children: failure.kind === 'auth' ? 'Reconectar' : 'Atualizar do Drive'
         }), (0, _jsxRuntime.jsx)("button", {
           disabled: !!busy,
-          onClick: () => location.reload(),
+          onClick: signOut,
           children: "Sair"
         })]
-      }), !modal && feedback, !!problems.length && (0, _jsxRuntime.jsxs)("p", {
+      }), !modal && feedback, owner && temporary && (0, _jsxRuntime.jsx)("p", {
+        className: "warning",
+        children: "Este navegador n\xE3o conseguiu guardar a sess\xE3o da aba. Ao recarregar, entre novamente com o Google."
+      }), !!problems.length && (0, _jsxRuntime.jsxs)("p", {
         role: "alert",
         children: ["Leitura parcial. Confira ", problems.slice(0, 3).join(', '), " no Drive e atualize para voltar a editar."]
       }), owner && profileError && (0, _jsxRuntime.jsx)("p", {
@@ -1944,20 +2271,8 @@ function Home() {
           className: "identity",
           children: [(0, _jsxRuntime.jsx)("h1", {
             children: tree ? 'Árvore genealógica' : demo ? 'Coleção de exemplo' : (0, _catalog.title)(profile)
-          }), !!links.length && (0, _jsxRuntime.jsx)("div", {
-            className: "contacts",
-            children: links.map(({
-              name,
-              href
-            }) => (0, _jsxRuntime.jsxs)("a", {
-              href: href,
-              target: "_blank",
-              rel: "noopener noreferrer",
-              children: [name, (0, _jsxRuntime.jsx)("span", {
-                "aria-hidden": "true",
-                children: "\u2197"
-              })]
-            }, name))
+          }), owner && (0, _jsxRuntime.jsx)(_Contacts.ContactLinks, {
+            profile: profile
           })]
         }), owner && (0, _jsxRuntime.jsxs)("div", {
           className: "collectionActions",
@@ -2328,11 +2643,13 @@ function Home() {
           children: [(0, _jsxRuntime.jsx)("span", {
             className: "sale",
             children: "\xC0 venda"
-          }), owner && profile.whatsapp && (0, _jsxRuntime.jsx)("a", {
+          }), owner && profile.whatsapp && (0, _jsxRuntime.jsxs)("a", {
             target: "_blank",
             rel: "noopener noreferrer",
             href: 'https://wa.me/' + profile.whatsapp.slice(1) + '?text=' + encodeURIComponent('Olá! Tenho interesse em ' + draft.nome + ' (' + draft.codigo + '). Ainda está à venda?'),
-            children: "Consultar pelo WhatsApp \u2197"
+            children: [(0, _jsxRuntime.jsx)(_Contacts.SocialIcon, {
+              name: "WhatsApp"
+            }), "Consultar pelo WhatsApp \u2197"]
           })]
         }), draft.fotos[idx] && (0, _jsxRuntime.jsxs)(_jsxRuntime.Fragment, {
           children: [(0, _jsxRuntime.jsx)(Picture, {

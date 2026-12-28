@@ -294,7 +294,12 @@ fieldset{min-width:0;border:0;margin:0;padding:0;display:grid;gap:14px}
 .collectionActions{font-size:15px}
 .contacts{margin-top:14px}
 .contacts a,.offer a,.chips a{display:inline-flex;align-items:center;color:#185740;text-decoration:none;font-weight:500}
-.contacts a{border-radius:30px;border:1px solid #c4d9c7;padding:6px 13px;background:#edf4eb;gap:7px;font-size:14px}
+.contacts a{flex-wrap:nowrap;white-space:nowrap;border-radius:30px;border:1px solid #d5e1d6;padding:7px 13px 7px 9px;background:#fff;gap:8px;font-size:14px;min-height:40px}
+.contacts a span{color:#61776c;font-size:13px}
+.socialIcon{width:22px;height:22px;display:block}
+.socialLabel,.offer a{display:inline-flex;gap:8px;align-items:center}
+.socialLabel{font-weight:600}
+.socialLabel .socialIcon{width:20px;height:20px}
 .contacts a:hover,.offer a:hover,.chips a:hover{background:#e0eedb;text-decoration:underline}
 .offer{margin:0 0 16px;justify-content:space-between;font-size:15px}
 .offer a{text-decoration:underline;text-underline-offset:3px}
@@ -333,7 +338,9 @@ a:focus-visible{outline:3px solid #68965b;outline-offset:3px}
   .collectionActions button{flex:1;padding-inline:8px}
   .heading{gap:16px}
   .contacts{gap:6px;margin-top:10px}
-  .contacts a{font-size:13px;padding:7px 10px;gap:5px}
+  .contacts a{font-size:13px;padding:8px 10px;gap:6px;min-height:42px}
+  .contacts a span{display:none}
+  .contacts .socialIcon{width:20px;height:20px}
   .cover .sale{bottom:8px;left:8px;font-size:12px;padding:4px 9px}
   .tools{grid-template-columns:minmax(0,1fr) auto auto auto;align-items:stretch}
   .tools .order{grid-column:auto;grid-row:2}
@@ -355,4 +362,6 @@ a:focus-visible{outline:3px solid #68965b;outline-offset:3px}
   .tools .outline{font-size:13px;padding-inline:6px}
   .tools .switch button{width:30px}
   .collectionActions button,.contacts a{font-size:13px;padding-inline:7px}
+  .contacts a{gap:4px}
+  .contacts .socialIcon{width:18px;height:18px}
 }

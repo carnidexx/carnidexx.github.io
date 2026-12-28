@@ -27,7 +27,8 @@ Catálogo de plantas carnívoras com fotos e genealogia. Acesse [carnidexx.githu
 * Em **Backup**, baixe o JSON com as fichas, vínculos e fotos. Guarde a cópia em local privado. Para restaurar, selecione o JSON, revise a prévia e confirme. O backup inclui a disponibilidade de venda. Os contatos, o perfil e o link público ficam fora do backup. Fichas com o mesmo identificador são preservadas. Um código em uso por outra planta interrompe a importação. Se o processo parar, atualize e importe o arquivo outra vez.
 * Imagens ausentes são sinalizadas. Recupere o arquivo na lixeira do Drive e atualize. Uma cópia parcial pode não conter todos os dados. Restaurar não substitui fotos de fichas existentes.
 * Excluir uma ficha move o JSON para a lixeira. As fotos continuam no Drive. Evite mover ou renomear arquivos da pasta. Se uma ficha inválida bloquear edições, confira o arquivo indicado no Drive e atualize.
-* **Sair** recarrega a página e descarta a sessão local. A autorização pode ser revogada nas configurações da Conta Google.
+* **F5** atualiza a coleção na mesma aba enquanto a autorização do Google estiver válida. Salve a edição antes de recarregar. O navegador precisa permitir o armazenamento de sessão e o IndexedDB. O token e o e-mail ficam criptografados na sessão da aba. O IndexedDB guarda somente uma chave local não exportável. O aplicativo confirma a conta no Drive antes de reabrir as fichas.
+* **Sair** apaga a sessão dessa aba e volta à tela de entrada. A autorização pode ser revogada nas configurações da Conta Google.
 
 ## Publicação
 
