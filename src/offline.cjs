@@ -1,0 +1,284 @@
+// Run the shipped React bundles in isolated DOMs. The canvas returns a reduced
+// fixture image. No network, session or private account is needed.
+const assert=require('node:assert/strict')
+const fs=require('node:fs')
+const path=require('node:path')
+const {home,files,folder,photos,plants,old,owner,writes,errors,guestRequests,increment,handle,fault}=require('./mock-drive.cjs')
+const {parseHTML}=require('linkedom/worker')
+const vm=require('node:vm')
+const sharp=require('sharp')
+const {setTimeout:pause}=require('node:timers/promises')
+const js=(p)=>fs.readFileSync(path.resolve(__dirname,'..',p),'utf8')
+async function render(url,guest=false) {
+  const {window:win,document}=parseHTML(js(guest?'catalogo.html':'index.html'))
+  const location=new URL(url)
+  document.oninput=null
+  const create=document.createElement.bind(document)
+  const stubphoto=await sharp(photos[0].body).resize({width:360}).jpeg().toBuffer()
+  document.createElement=function(name,...args){
+    const el=create(name,...args)
+    if(name==='dialog')Object.assign(el,{close(){el.removeAttribute('open')},showModal(){el.setAttribute('open','')},scrollTo(){}})
+    if(name==='canvas')Object.assign(el,{getContext(){return {drawImage(){}}},toDataURL(){return 'data:image/jpeg;base64,'+stubphoto.toString('base64')}})
+    return el
+  }
+  let fake={
+    window:null,document,console,location,URL,URLSearchParams,navigator:{userAgent:'node'},HTMLElement:win.HTMLElement,
+    Image:class Image{width=800;height=650;async decode(){}},Node:win.Node,
+    HTMLIFrameElement:win.HTMLIFrameElement,Blob,Event:win.Event,
+    AbortController,Uint8Array,TextDecoder,TextEncoder,crypto,performance,
+    setTimeout,clearTimeout,setImmediate,queueMicrotask,btoa,atob,
+    scrollTo(){},alert(t){throw Error(t)},confirm(){return true},addEventListener(){},removeEventListener(){},
+    async fetch(input,opts={}) {
+      const u=String(input)
+      if(u.startsWith('blob:')||u.startsWith('data:'))return fetch(u,opts)
+      if(u.startsWith('https://docs.google.com/'))assert.equal(opts.credentials,'omit')
+      const payload=typeof opts.body==='string'?Buffer.from(opts.body):opts.body?Buffer.from(await opts.body.arrayBuffer()):null
+      const request={
+        url:()=>u,method:()=>opts.method||'GET',headers:()=>({'content-type':opts.body?.type,authorization:opts.headers?.Authorization}),
+        postDataJSON:()=>JSON.parse(payload),postDataBuffer:()=>payload
+      }
+      return handle({request:()=>request,fulfill:({body,json,status,headers,contentType})=>new Response(json?JSON.stringify(json):body,{status,headers:contentType?{'Content-Type':contentType}:headers})},guest)
+    }
+  }
+  fake.window=fake
+  const context=vm.createContext(fake)
+  if(!guest) {
+    vm.runInContext(js('config.js'),context)
+    fake.google={accounts:{oauth2:{initTokenClient:({callback})=>({requestAccessToken:()=>callback({access_token:'fake'})})}}}
+  }
+  vm.runInContext(js(guest?'catalogo.js':'app.js'),context)
+  const all=selector=>[...document.querySelectorAll(selector)]
+  const el=(selector,text)=>all(selector).find(n=>!text||n.textContent.trim()===text || n.getAttribute('aria-label')===text)
+  const until=async selector=>{
+    for(let i=0;i<240;i++){const result=selector();if(result)return result;await pause(10)}
+    throw Error('timeout '+selector+' after '+document.body.textContent.slice(0,1800))
+  }
+  async function click(text) {
+    let btn=typeof text==='string'?await until(()=>el('button',text)):text
+    if(btn.hasAttribute('disabled'))throw Error('disabled '+text)
+    btn.dispatchEvent(new win.Event('click',{bubbles:true,cancelable:true}))
+    await pause(25)
+  }
+  async function fill(label,value) {
+    const node=all('label').find(n=>n.textContent.trim()===label)?.querySelector('input')
+    if(!node)throw Error('missing '+label)
+    Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype,'value').set.call(node,value)
+    node.dispatchEvent(new win.Event('input',{bubbles:true,cancelable:true}))
+    await pause(15)
+  }
+  async function submit() {
+    el('form').dispatchEvent(new win.Event('submit',{bubbles:true,cancelable:true}))
+    await pause(65)
+  }
+  await pause(80)
+  return {el,all,click,fill,submit,until,document,win,fake,context}
+}
+async function run(){
+  const demo=await render(home+'catalogo.html#exemplo',true)
+  assert.equal(demo.all('article').length,4)
+  await demo.click(demo.el('.forSale'))
+  assert.equal(demo.all('article').length,2)
+  assert.equal(guestRequests.length,0)
+  let a=await render(home)
+  await a.click('Entrar com Google')
+  await a.until(()=>a.el('button','Personalizar'))
+  assert.equal(a.all('article').length,4)
+  assert.equal(writes.length,0)
+  await a.click('Personalizar')
+  await a.fill('Nome da coleção','Coleção do Cerrado')
+  await a.fill('WhatsApp','(67) 99999-1234')
+  await a.fill('Instagram','@carnis.test')
+  await a.submit()
+  assert.equal(a.el('h1').textContent,'Coleção do Cerrado')
+  assert.deepEqual(old,plants.map(p=>p.body))
+  assert.equal(writes.length,1)
+  await a.click('Abrir Sarracenia × moorei')
+  await a.click('Editar')
+  const check=a.el('[type=checkbox]')
+  assert(!check.checked)
+  check.checked=true
+  await a.click(check)
+  await a.submit()
+  assert.deepEqual(JSON.parse(plants[0].body),{...JSON.parse(old[0]),aVenda:true})
+  await a.click('Compartilhar')
+  await a.click('Publicar e gerar link')
+  await a.until(()=>a.el('#share-link'))
+  const link=a.el('#share-link').value
+  let b=await render(link,true)
+  assert.equal(b.all('article').length,4)
+  assert.equal(b.all('form,input:not([type=search])').length,0)
+  assert.equal(b.all('.contacts a').length,2)
+  assert.equal(b.el('.contacts a').href,'https://wa.me/5567999991234')
+  assert(!/Editar|Nova planta|Backup|Google|Compartilhar|Personalizar|Sair|TikTok/.test(b.document.body.textContent))
+  const sheet=files.get(link.split('#')[1])
+  assert.equal(sheet.permissions.length,2)
+  assert.deepEqual(folder.permissions,[owner])
+  const lines=sheet.body.trim().split('\r\n')
+  const count=Number(lines[0].split('_')[3])
+  const raw=Buffer.from(lines.slice(0,count).map(row=>row.split(',d')[1]).join(''),'base64').toString()
+  assert(!/origem particular|confidencial|private|testfileabc|2024-07-01|metadata antiga|preservar|fileId|blob:|token/.test(raw))
+  assert.equal(JSON.parse(raw).rows[0].mae,'2')
+  const before=writes.length
+  await b.click(b.el('.forSale'))
+  assert.equal(b.all('article').length,1)
+  await b.click('Lista')
+  await b.click('Abrir Sarracenia × moorei')
+  assert.equal(b.all('dialog .thumb').length,2)
+  await b.click(b.all('dialog .thumb')[1])
+  assert(b.el('dialog').textContent.includes('11/01/2026'))
+  await b.click('Ver genealogia')
+  assert.equal(b.all('.parents .node').length,2)
+  assert.equal(writes.length,before)
+  await a.click('Fechar')
+  const changeSale=async value=>{
+    await a.click('Abrir Sarracenia × moorei')
+    await a.click('Editar')
+    const box=a.el('[type=checkbox]')
+    box.checked=value
+    await a.click(box)
+    await a.submit()
+  }
+  await changeSale(false)
+  await a.until(()=>a.document.body.textContent.includes('Salvo no Drive e atualizado no link público.'))
+  b=await render(link,true)
+  assert.equal(b.el('.forSale').textContent.trim(),'À venda 0')
+  await a.click('Personalizar')
+  await a.fill('WhatsApp','')
+  await a.fill('Instagram','')
+  await a.fill('TikTok','@cerrado')
+  await a.submit()
+  await a.until(()=>a.document.body.textContent.includes('Salvo no Drive e atualizado no link público.'))
+  b=await render(link,true)
+  assert.equal(b.all('.contacts a').length,1)
+  assert.equal(b.el('.contacts a').href,'https://www.tiktok.com/@cerrado')
+  console.log('OK vendas e atualização de redes sociais')
+  await a.click('Atualizar do Drive')
+  await a.click('Compartilhar')
+  assert.equal(a.el('#share-link').value,link)
+  await a.click('Desativar link')
+  await a.until(()=>a.document.body.textContent.includes('Link desativado.'))
+  assert.deepEqual(sheet.permissions,[owner])
+  b=await render(link,true)
+  assert(b.el('h1').textContent.includes('Catálogo indisponível'))
+  await a.click('Compartilhar')
+  await a.click('Publicar e gerar link')
+  await a.until(()=>a.el('#share-link'))
+  const link2=a.el('#share-link').value
+  assert.notEqual(link2,link)
+  await a.click('Fechar')
+  console.log('OK revogação e novo link')
+  fault.public=true
+  await changeSale(true)
+  await a.until(()=>a.document.body.textContent.includes('Salvo no Drive. O link pode mostrar'))
+  assert.equal(JSON.parse(plants[0].body).aVenda,true)
+  fault.public=false
+  await a.click('Atualizar do Drive')
+  await a.click('Compartilhar')
+  await a.click('Atualizar link')
+  await a.until(()=>a.el('#share-link'))
+  await a.click('Fechar')
+  const safe=writes.length
+  increment(plants[0])
+  await changeSale(false)
+  await a.until(()=>a.document.body.textContent.includes('mudou em outro dispositivo'))
+  assert.equal(writes.length,safe)
+  await a.click('Fechar')
+  const last=files.get(link2.split('#')[1])
+  last.permissions[1].role='writer'
+  await a.click('Atualizar do Drive')
+  await a.until(()=>a.document.body.textContent.includes('Confira no Drive as permissões'))
+  assert(a.el('button','Compartilhar').hasAttribute('disabled'))
+  assert.equal(writes.length,safe)
+  assert(guestRequests.every(x=>x.startsWith(home)||x.startsWith('https://docs.google.com/spreadsheets/d/')))
+  console.log('OK erros e conflitos')
+  last.permissions[1].role='reader'
+  await a.click('Atualizar do Drive')
+  const profileFile=[...files.values()].find(f=>f.name==='perfil.carnidex.json')
+  await a.click('Personalizar')
+  increment(profileFile)
+  await a.fill('Nome da coleção','Outra')
+  await a.submit()
+  assert(a.el('dialog').textContent.includes('mudou em outro dispositivo'))
+  assert.equal(writes.length,safe)
+  await a.click('Fechar')
+  await a.click('Atualizar do Drive')
+  await a.click('Personalizar')
+  await a.fill('TikTok','https://evil.example/@bad')
+  await a.submit()
+  assert(a.el('dialog').textContent.includes('Confira o TikTok'))
+  await a.click('Fechar')
+  await a.click('Personalizar')
+  await a.fill('TikTok','')
+  await a.submit()
+  b=await render(link2,true)
+  assert.equal(b.all('.contacts').length,0)
+  console.log('OK conflito de perfil, link inválido, remoção de todos os contatos')
+  await a.click('Nova planta')
+  await a.fill('Nome científico ou identificação','Sarracenia rubra')
+  await a.submit()
+  await a.until(()=>a.all('article').length===5)
+  await a.click('Atualizar do Drive')
+  assert.equal(a.all('article').length,5)
+  b=await render(link2,true)
+  assert.equal(b.all('article').length,5)
+  await a.click('Abrir Sarracenia rubra')
+  await a.click('Editar')
+  await a.click('Excluir')
+  await a.until(()=>a.all('article').length===4)
+  assert.equal(a.all('article').length,4)
+  b=await render(link2,true)
+  assert.equal(b.all('article').length,4)
+  console.log('OK criação e exclusão')
+  const record=JSON.parse(plants[0].body)
+  record.fotos=Array(240).fill(record.fotos[0])
+  plants[0].body=JSON.stringify(record); increment(plants[0])
+  await a.click('Atualizar do Drive')
+  await a.click('Compartilhar')
+  await a.click('Atualizar link')
+  await a.until(()=>a.el('#share-link'))
+  b=await render(link2,true)
+  await b.until(()=>b.all('article').length===4 && !b.el('[role=status]'))
+  assert(writes.some(([m])=>m==='PUT'))
+  console.log('OK coleção grande com envio retomável, múltiplas páginas',last.body.length)
+  last.body=last.body.replace('cd1_','bad_')
+  b=await render(link2,true)
+  assert(b.el('h1').textContent.includes('Catálogo indisponível'))
+  console.log('OK bloqueio de cópia inválida')
+  assert.deepEqual(folder.permissions,[owner])
+  assert(photos.concat(plants).every(f=>f.permissions.length===1))
+  console.log('OK permissões dos originais inalteradas')
+  // Independent account layout: nine old records, no photos, no sale field.
+  files.clear()
+  files.set(folder.id,folder)
+  const originals=[]
+  for(let i=0;i<9;i++){
+    const name='SAR-00'+(i+1),id='legacy_'+i
+    const body=JSON.stringify({id,nome:'Planta '+(i+1),codigo:name,fotos:[],mae:i===8?'legacy_2':'',data:'2024-09-18',tipoData:i%2?'Germinação':'Aquisição'})
+    originals.push(body)
+    files.set(id,{id,name:name+'.planta.json',body,version:'1',mimeType:'application/json',parents:[folder.id]})
+  }
+  const start=writes.length
+  const empty=await render(home)
+  await empty.click('Entrar com Google')
+  assert.equal(empty.all('article').length,9)
+  assert.equal(empty.el('.forSale').textContent.trim(),'À venda 0')
+  await empty.click('Compartilhar')
+  await empty.click('Publicar e gerar link')
+  await empty.until(()=>empty.el('#share-link'))
+  const visitor=await render(empty.el('#share-link').value,true)
+  assert.equal(visitor.all('article').length,9)
+  assert.equal(visitor.all('.contacts').length,0)
+  assert.equal(writes.length-start,2)
+  for(let i=0;i<9;i++)assert.equal(files.get('legacy_'+i).body,originals[i])
+  await empty.click('Fechar')
+  await empty.click('Abrir Planta 9')
+  assert(empty.el('dialog').textContent.includes('Aquisição em 18/09/2024'))
+  await empty.click('Editar')
+  const sale=empty.el('[type=checkbox]')
+  sale.checked=true;await empty.click(sale);await empty.submit()
+  assert.equal(JSON.parse(files.get('legacy_8').body).mae,'legacy_2')
+  assert.equal(JSON.parse(files.get('legacy_8').body).tipoData,'Aquisição')
+  for(let i=0;i<8;i++)assert.equal(files.get('legacy_'+i).body,originals[i])
+  console.log('OK nove fichas antigas sem fotos, datas e vínculos preservados')
+}
+run().then(()=>process.exit(0)).catch(e=>{console.error(e);process.exit(1)})

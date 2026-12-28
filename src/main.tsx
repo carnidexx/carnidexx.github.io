@@ -1,10 +1,11 @@
 import {createRoot} from 'react-dom/client'
 import {useState,useEffect,useRef,useMemo} from 'react'
 import {Network,LayoutGrid,Search,Plus,SlidersHorizontal,Rows3,Download,Camera,X,Flower2,Pencil,Trash2,Star,BookOpen,Check} from 'lucide-react'
-import {login,load,saveDrive,versionOf,photoUrl,exportCopy,DriveError} from './drive'
-import {blank,types,statuses,dateTypes,fold,byCode,nextCode,matches,cross,parents,planImport,type Photo,type Plant} from './catalog'
+import {saveProfile,login,load,saveDrive,versionOf,photoUrl,exportCopy,DriveError} from './drive'
+import {Listing,currentListing,publish,publicLink,revoke} from './sharing'
+import {samples} from './demo'
+import {blank,emptyProfile,type Profile,title,contacts,types,statuses,dateTypes,fold,byCode,nextCode,matches,cross,parents,planImport,type Photo,type Plant} from './catalog'
 
-const samples=['× moorei','leucophylla','flava','purpurea'].map((name,i)=>({...blank,id:String(i),nome:'Sarracenia '+name,codigo:'SAR-00'+(i+1),tipo:i?'Espécie':'Híbrido',mae:i?'':'1',pai:i?'':'2',fotos:[{url:'./plant'+[2,0,1,3][i]+'.jpg',date:''}]}))
 const today=()=>new Date().toLocaleDateString('sv-SE')
 const time=()=>new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})
 const date=(s:string)=>s.split('-').reverse().join('/')
@@ -89,11 +90,17 @@ export default function Home(){
   const [problems,warn]=useState<string[]>([]),[revision,tick]=useState(0),[conflict,block]=useState(false)
   const [preview,plan]=useState<ReturnType<typeof planImport>|null>(null)
   const dlg=useRef<HTMLDialogElement>(null),origin=useRef<string|undefined>(undefined)
+  const [profile,setProfile]=useState(emptyProfile), [input,setInput]=useState(emptyProfile)
+  const [listing,setListing]=useState<Listing|null>(null), [shareError,setShareError]=useState('')
+  const [profileError,setProfileError]=useState(''), [copied,setCopied]=useState(false)
+  const [selling,setSelling]=useState(false)
+  const owner=!!account&&!demo
+  const links=owner?contacts(profile):[]
   const data=demo?samples:rows
   const map=useMemo(()=>new Map(data.map(x=>[x.id,x])),[data])
   const active=map.get(focus)||data[0]
   const relatives=useMemo(()=>rows.filter(p=>p.id!==draft.id).sort(byCode),[rows,draft.id])
-  const visible=data.filter(p=>(filter==='Todos'||[p.tipo,p.status].includes(filter))&&matches(p,q,map)).sort(sortBy(order))
+  const visible=data.filter(p=>(!selling||p.aVenda)&&(filter==='Todos'||[p.tipo,p.status].includes(filter))&&matches(p,q,map)).sort(sortBy(order))
   const kids=active?data.filter(r=>parents(r).includes(active.id)).sort(byCode):[]
   const isNew=!rows.some(r=>r.id===draft.id)
   const locked=!!busy||!!problems.length
@@ -103,6 +110,7 @@ export default function Home(){
   }
   function modalTo(m:string){
     clear()
+    setCopied(false)
     modalSet(m)
     block(false)
     mark(false)
@@ -126,7 +134,7 @@ export default function Home(){
     window.addEventListener('beforeunload',leave)
     return ()=>window.removeEventListener('beforeunload',leave)
   },[dirty,busy])
-  function reset(){setFilter('Todos');setQ('');showFilters(false)}
+  function reset(){setSelling(false);setFilter('Todos');setQ('');showFilters(false)}
   function open(p:Plant){set(p);index(0);modalTo('view')}
   function edit(p?:Plant){
     const record=p||{...blank,id:crypto.randomUUID(),codigo:nextCode(rows)}
@@ -151,6 +159,9 @@ export default function Home(){
       const email=first||reconnect?await login(first?'':account):account
       const result=await load()
       setRows(result.rows);warn(result.problems)
+      setProfile(result.profile);setProfileError(result.profileError)
+      setListing(null);setShareError('')
+      try{setListing(await currentListing())}catch(e:any){setShareError(e.message)}
       setAccount(email);setDemo(false);synced(time());tick(v=>v+1)
       if(first){setTree(false);setTrail([]);reset()}
       if(!result.rows.some(p=>p.id===focus))setFocus(result.rows[0]?.id||'')
@@ -158,6 +169,9 @@ export default function Home(){
         if(versionOf(draft.id)!==origin.current)block(true)
         else if(result.problems.length)fail({message:'Confira as fichas com erro no Drive e atualize novamente. Seu rascunho continua aberto.',kind:'conflict'})
         else fail({message:'Coleção atualizada. Revise a ficha e salve quando quiser.',kind:'ok'})
+      }else if(modal==='profile'){
+        setInput(result.profile);mark(false)
+        fail({message:'Perfil atualizado do Drive. Confira os dados antes de salvar.',kind:'ok'})
       }else if(modal==='backup'){
         plan(null)
         fail({message:'Coleção atualizada. Você já pode retomar o backup.',kind:'ok'})
@@ -168,7 +182,7 @@ export default function Home(){
     }finally{wait('')}
   }
   async function save(remove=false){
-    if(locked||conflict)return
+    if(!owner||locked||conflict)return
     if(remove&&!confirm('Mover a ficha para a lixeira? As fotos serão mantidas no Drive.'))return
     wait(remove?'Excluindo…':'Salvando…');clear();notify('')
     try{
@@ -177,6 +191,7 @@ export default function Home(){
       setDemo(false);reset();setTrail([]);synced(time())
       notify(remove?'Ficha movida para a lixeira':'Salvo no Drive')
       if(!next.length)setTree(false)
+      await updatePublic(profile,next)
     }catch(e:any){error(e)}finally{wait('')}
   }
   async function attach(files:File[]){
@@ -188,6 +203,67 @@ export default function Home(){
       set(prev=>({...prev,fotos:[...prev.fotos,...added]}));mark(true)
     }catch{fail({message:'Não consegui ler as fotos. Selecione novamente em JPG ou PNG.',kind:''})}
     finally{wait('')}
+  }
+  // Public updates are separate from a successful private save: never retry the
+  // private write, roll it back, or turn on sharing based on a stale session.
+  async function updatePublic(p:Profile,a:Plant[]) {
+    if(profileError||shareError){
+      notify('Salvo no Drive. Confira o compartilhamento antes de divulgar o link.')
+      return
+    }
+    if(!listing) {
+      try {
+        const other=await currentListing()
+        if(other) {
+          setListing({...other,stale:true})
+          notify('Salvo no Drive. O catálogo foi publicado em outro aparelho. Confira o link antes de atualizá-lo.')
+        }
+      } catch {notify('Salvo no Drive. Atualize do Drive para verificar o compartilhamento.')}
+      return
+    }
+    wait('Atualizando o catálogo público…')
+    try {
+      setListing(await publish(p,a,listing))
+      notify('Salvo no Drive e atualizado no link público.')
+    }catch(e:any) {
+      setListing({...listing,stale:true})
+      notify('Salvo no Drive. O link pode mostrar a versão anterior. '+e.message)
+    }
+  }
+  async function personalize() {
+    if(!owner||busy||profileError)return
+    wait('Salvando…');clear()
+    try {
+      const p=await saveProfile(input)
+      setProfile(p);modalTo('');synced(time());notify('Perfil salvo no Drive')
+      await updatePublic(p,rows)
+    }catch(e:any){error(e)}finally{wait('')}
+  }
+  async function share(stop=false) {
+    if(!owner||busy||shareError)return
+    wait('Salvando…');clear();setCopied(false)
+    try {
+      if(stop&&listing) {
+        await revoke(listing);setListing(null);notify('Link desativado.')
+        modalTo('');return
+      }
+      if(!profileError&&!problems.length)setListing(await publish(profile,rows,listing))
+    }catch(e:any) {
+      error(e)
+      try {
+        const latest=await currentListing()
+        setListing(latest?{...latest,stale:true}:null)
+      } catch(e:any){setShareError(e.message)}
+    }finally{wait('')}
+  }
+  async function copyLink(active:Listing) {
+    clear()
+    try {await navigator.clipboard.writeText(publicLink(active));setCopied(true)}
+    catch { document.querySelector<HTMLInputElement>('#share-link')?.select();error(Error('Selecione o endereço e use a opção Copiar do aparelho.')) }
+  }
+  function profileField(k:keyof Profile,name:string,hint:string) {
+    return <label>{name}<input type="text" value={input[k]} placeholder={hint} maxLength={k==='nome'?80:250} autoCapitalize="none"
+      autoComplete="off" disabled={!!busy} onChange={e=>{mark(true);setInput({...input,[k]:e.target.value})}}/></label>
   }
   async function backup(){
     if(busy)return
@@ -230,11 +306,15 @@ export default function Home(){
       fail({message:'Restauração interrompida após '+count(n,'planta')+'. '+e.message,kind:e.kind||''})
     }finally{
       setRows(current)
-      if(n){setDemo(false);synced(time())}
+      if(n){
+        setDemo(false);synced(time())
+        if(n===preview.added.length)await updatePublic(profile,current)
+        else if(listing)setListing({...listing,stale:true})
+      }
       wait('')
     }
   }
-  function field(k:keyof Omit<Plant,'fotos'>,label:string,options?:string[]){
+  function field(k:keyof Omit<Plant,'fotos'|'aVenda'>,label:string,options?:string[]){
     const props={value:draft[k],onChange:(e:any)=>change({[k]:e.target.value})}
     return <label>{label}{options?<select {...props}>{options.map(o=><option key={o}>{o}</option>)}</select>:
       <input {...props} maxLength={120} required={k==='nome'||k==='codigo'} type={k==='data'?'date':'text'}/>}</label>
@@ -250,7 +330,7 @@ export default function Home(){
   function picture(p:Plant,kind=''){return <Picture revision={revision} photo={p.fotos[0]} name={p.nome} kind={kind}/>}
   function node(p:Plant|undefined,title:string){
     return <button type="button" className="node" disabled={!p||!!busy} onClick={()=>p&&open(p)}>
-      <small>{title}</small>{p?<>{picture(p)}<b>{p.nome}</b><small>{p.codigo}</small></>:<span>Desconhecida</span>}
+      <small>{title}</small>{p?<>{picture(p)}<b>{p.nome}</b><small>{p.codigo}</small>{p.aVenda&&<span className="sale">À venda</span>}</>:<span>Desconhecida</span>}
     </button>
   }
   function ancestors(p:Plant){
@@ -275,11 +355,11 @@ export default function Home(){
   const feedback=failure.message&&<div className={'feedback '+failure.kind} role={failure.kind==='ok'?'status':'alert'}>
     <span>{failure.message}</span>
     {account&&(modal||failure.kind==='conflict')&&['conflict','auth'].includes(failure.kind)&&<button type="button" className="outline" disabled={!!busy}
-      onClick={()=>sync(false,failure.kind==='auth')}>{failure.kind==='auth'?'Reconectar ao Google':modal==='edit'?'Atualizar e manter rascunho':'Atualizar do Drive'}</button>}
+      onClick={()=>{if(modal!=='profile'||!dirty||confirm('Substituir o perfil em edição pelos dados atuais do Drive?'))sync(false,failure.kind==='auth')}}>{failure.kind==='auth'?'Reconectar ao Google':modal==='edit'?'Atualizar e manter rascunho':'Atualizar do Drive'}</button>}
   </div>
   if(!account&&!demo)return <main className="login">
     <img src="./plant2.jpg" alt="Sarracenia"/><h1>CarniDex</h1>
-    <p>Guarde as fotos e a genealogia das suas carnívoras no seu Google Drive.</p>
+    <p>Organize suas carnívoras no Google Drive e compartilhe um catálogo com fotos, genealogia e plantas à venda.</p>
     <button className="primary" disabled={!!busy} onClick={()=>sync(true)}>{busy||'Entrar com Google'}</button>
     <small>Use a mesma conta no celular e no computador.</small>
     <button className="outline" disabled={!!busy} onClick={()=>{setDemo(true);clear();setFocus('0')}}>Explorar exemplos</button>
@@ -303,21 +383,36 @@ export default function Home(){
         </div>}
       {!modal&&feedback}
       {!!problems.length&&<p role="alert">Leitura parcial. Confira {problems.slice(0,3).join(', ')} no Drive e atualize para voltar a editar.</p>}
-      <div className="heading"><h1>{tree?'Árvore genealógica':'Minha coleção'}</h1>
-        {!demo&&<button className="primary" disabled={locked} onClick={()=>edit()}><Plus/>Nova planta</button>}</div>
+      {owner&&profileError&&<p role="alert">{profileError}</p>}
+      {owner&&shareError&&<p role="alert">Não foi possível verificar o link público. {shareError} Atualize do Drive.</p>}
+      {owner&&listing?.stale&&<p className="warning">O link pode estar desatualizado. Atualize do Drive e use Compartilhar para atualizar o link.</p>}
+      <div className="heading"><div className="identity">
+        <h1>{tree?'Árvore genealógica':demo?'Coleção de exemplo':title(profile)}</h1>
+        {!!links.length&&<div className="contacts">{links.map(({name,href})=>
+          <a key={name} href={href} target="_blank" rel="noopener noreferrer">{name}<span aria-hidden="true">↗</span></a>)}</div>}
+      </div>
+      {owner&&<div className="collectionActions">
+        <button className="outline" disabled={!!busy||!!profileError} onClick={()=>{setInput(profile);modalTo('profile')}}><Pencil/>Personalizar</button>
+        <button className="outline" disabled={!!busy||!!shareError} onClick={()=>modalTo('share')}>{listing&&<span className="dot"/>}Compartilhar</button>
+        <button className="primary" disabled={locked} onClick={()=>edit()}><Plus/>Nova planta</button>
+      </div>}</div>
       {!tree?<><div className="tools">
         <label className="search"><Search/><input type="search" aria-label="Buscar plantas" placeholder="Buscar por nome ou código" value={q} onChange={e=>setQ(e.target.value)}/></label>
+        <button className={'forSale '+(selling?'primary':'outline')} aria-pressed={selling} onClick={()=>setSelling(!selling)}>
+          {selling&&<Check/>}À venda <span>{data.filter(p=>p.aVenda).length}</span>
+        </button>
         <button className="outline" aria-expanded={filters} onClick={()=>showFilters(!filters)}><SlidersHorizontal/>{filter==='Todos'?'Filtros':filter}</button>
         <select className="order" aria-label="Ordenar plantas" value={order} onChange={e=>setOrder(e.target.value)}>{orders.map(o=><option key={o}>{o}</option>)}</select>
         <div className="switch"><button aria-label="Grade" aria-pressed={!list} className={!list?'selected':''} onClick={()=>setList(false)}><LayoutGrid/></button>
           <button aria-label="Lista" aria-pressed={list} className={list?'selected':''} onClick={()=>setList(true)}><Rows3/></button></div>
       </div>
-      {filters&&<div className="chips">{['Todos',...types,...statuses].map(v=><button key={v} className={filter===v?'primary':'outline'} onClick={()=>{setFilter(v);showFilters(false)}}>{v}</button>)}</div>}
-      <div className="meta"><span role="status">{count(visible.length,'planta')}</span>{(q||filter!=='Todos')&&<button onClick={reset}>Limpar busca e filtros</button>}</div>
+      {filters&&<div className="chips">{['Todos',...types,...statuses].map(v=><button key={v} className={filter===v?'primary':'outline'} onClick={()=>{setFilter(v);if(v==='Todos')setSelling(false);showFilters(false)}}>{v}</button>)}
+        <button className={selling?'primary':'outline'} aria-pressed={selling} onClick={()=>{setSelling(!selling);showFilters(false)}}>{selling&&<Check/>}À venda</button></div>}
+      <div className="meta"><span role="status">{count(visible.length,'planta')}</span>{(q||selling||filter!=='Todos')&&<button onClick={reset}>Limpar busca e filtros</button>}</div>
       <div className={list?'list':'grid'}>{visible.map(p=><article key={p.id}>
-        <button className="cover" onClick={()=>open(p)} disabled={!!busy} aria-label={'Ver ficha de '+p.nome}>{picture(p)}<span className={p.tipo==='Espécie'?'tag':p.tipo==='Híbrido'?'tag hybrid':'tag unknown'}>{p.tipo}</span></button>
+        <button className="cover" onClick={()=>open(p)} disabled={!!busy} aria-label={'Abrir '+p.nome}>{picture(p)}<span className={p.tipo==='Espécie'?'tag':p.tipo==='Híbrido'?'tag hybrid':'tag unknown'}>{p.tipo}</span>{p.aVenda&&<span className="sale">À venda</span>}</button>
         <div className="info"><button className="name" onClick={()=>open(p)} disabled={!!busy}>
-          <small>{p.codigo}{p.status!=='Em cultivo'?' · '+p.status:''}</small><b>{p.nome}</b>
+          <small>{p.codigo}{p.status!=='Em cultivo'?' · '+p.status:''}</small><b>{p.nome}</b>{p.aVenda&&<span className="sale">À venda</span>}
         </button><button className="branch" disabled={!!busy} aria-label={'Genealogia de '+p.nome} title="Ver genealogia" onClick={()=>go(p.id)}><Network/></button></div>
       </article>)}</div>
       {!visible.length&&<div className="empty">{data.length?<p>Nenhuma planta encontrada.</p>:<>
@@ -337,6 +432,29 @@ export default function Home(){
     </main>
     <dialog ref={dlg} aria-labelledby="dialog-title" onCancel={e=>{e.preventDefault();close()}}>
       <button className="close" aria-label="Fechar" disabled={!!busy} onClick={close}><X/></button>
+      {owner&&modal==='profile'&&<form onSubmit={e=>{e.preventDefault();personalize()}}><h2 id="dialog-title">Personalizar coleção</h2>
+        {profileField('nome','Nome da coleção','Minha coleção')}
+        <div><h3>Contatos opcionais</h3><small>Deixe em branco para ocultar. Ao compartilhar, esses contatos ficam visíveis para quem tiver o link.</small></div>
+        {profileField('instagram','Instagram','@usuario ou link do perfil')}
+        {profileField('tiktok','TikTok','@usuario ou link do perfil')}
+        {profileField('whatsapp','WhatsApp','(67) 99999-1234 ou link wa.me')}
+        <small>Para outro país, inclua + e o código do país.</small>
+        <button className="primary" disabled={!!busy}><Check/>{busy||'Salvar perfil'}</button>{feedback}</form>}
+      {owner&&modal==='share'&&<><h2 id="dialog-title">{listing?'Link público':'Compartilhar coleção'}</h2>
+        <div className="share-info"><b>{title(profile)}</b>
+          <p>Quem tiver o link poderá ver a coleção sem login, em modo somente leitura.</p>
+          <p>Inclui todas as plantas, até as arquivadas, fotos reduzidas com datas, genealogia, situação, disponibilidade e contatos preenchidos.</p>
+          <p>A página não exibe seu e-mail de login, a origem, a data de aquisição nem as observações. O Google pode identificar o proprietário na planilha compartilhada.</p>
+        </div>
+        {listing?<>{!listing.stale&&<><label>Link do catálogo<input id="share-link" readOnly value={publicLink(listing)} onFocus={e=>e.target.select()}/></label>
+          <div className="chips"><button className="primary" disabled={!!busy} onClick={()=>copyLink(listing)}>{copied?'Link copiado!':'Copiar link'}</button>
+            <a className="outline" href={publicLink(listing)} target="_blank" rel="noopener noreferrer">Ver catálogo ↗</a></div></>}
+          <p>{listing.stale?'O link pode estar desatualizado. Use Atualizar do Drive antes de tentar novamente.':'As alterações salvas atualizam este mesmo link.'}</p>
+          <div className="chips"><button className="outline" disabled={locked||!!profileError||!!shareError} onClick={()=>share()}>Atualizar link</button>
+            <button className="danger" disabled={!!busy||!!shareError} onClick={()=>{if(confirm('Desativar o acesso de todos pelo link? Uma nova publicação terá outro endereço.'))share(true)}}>Desativar link</button></div>
+        </>:<><p>Ao publicar, o CarniDex cria uma cópia separada no seu Drive e a atualiza quando você salva alterações. Você pode desativar o link quando quiser. Visitantes podem guardar cópias do que veem.</p>
+          {rows.length?<button className="primary" disabled={locked||!!profileError||!!shareError} onClick={()=>share()}>Publicar e gerar link</button>:<p>Cadastre a primeira planta para gerar um link.</p>}</>}
+        {busy&&<p role="status">Verificando o acesso do catálogo…</p>}{feedback}</>}
       {modal==='backup'&&<>
         <h2 id="dialog-title">Backup da coleção</h2>
         <p>Baixe as fichas, os vínculos e as fotos da sua coleção em um arquivo JSON. Guarde-o em um lugar seguro.</p>
@@ -355,6 +473,8 @@ export default function Home(){
       {modal==='view'&&<>
         <small className="eyebrow">{draft.codigo} · {draft.tipo} · {demo?'Exemplo ilustrativo':draft.status}</small>
         <h2 id="dialog-title">{draft.nome}</h2>
+        {draft.aVenda&&<div className="offer"><span className="sale">À venda</span>{owner&&profile.whatsapp&&
+          <a target="_blank" rel="noopener noreferrer" href={'https://wa.me/'+profile.whatsapp.slice(1)+'?text='+encodeURIComponent('Olá! Tenho interesse em '+draft.nome+' ('+draft.codigo+'). Ainda está à venda?')}>Consultar pelo WhatsApp ↗</a>}</div>}
         {draft.fotos[idx]&&<>
           <Picture revision={revision} photo={draft.fotos[idx]} name={draft.nome} kind="hero"/>
           <div className="photometa"><small>{date(draft.fotos[idx].date)}</small><small>{idx+1} de {draft.fotos.length}</small></div>
@@ -383,6 +503,8 @@ export default function Home(){
             <button type="button" aria-label={'Remover foto '+(i+1)} onClick={()=>change({fotos:draft.fotos.filter(x=>x!==f)})}><X/></button>
           </div>)}
           {!!draft.fotos.length&&<small>A estrela indica a capa. Remover uma foto da ficha mantém o arquivo no Drive.</small>}
+          <label className="availability"><input type="checkbox" checked={draft.aVenda} onChange={e=>change({aVenda:e.target.checked})}/>
+            <span>À venda<small>Destaca esta planta no catálogo e no filtro de vendas.</small></span></label>
           {field('status','Situação',statuses)}
           <h3>Genealogia</h3>
           <small>Cadastre os pais primeiro. Use “Só referência” para plantas de outros cultivadores.</small>
