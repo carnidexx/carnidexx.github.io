@@ -1,10 +1,11 @@
+import {useBackdrop} from './useBackdrop'
 import {ContactLinks,SocialIcon} from './Contacts'
 import {hasSession} from './session'
 import {createRoot} from 'react-dom/client'
 import {useState,useEffect,useRef,useMemo} from 'react'
 import {Network,LayoutGrid,Search,Plus,SlidersHorizontal,Rows3,Download,Camera,X,Flower2,Pencil,Trash2,Star,BookOpen,Check} from 'lucide-react'
-import {saveProfile,login,logout,resumeLogin,load,saveDrive,versionOf,photoUrl,exportCopy,DriveError} from './drive'
-import {Listing,currentListing,publish,publicLink,revoke} from './sharing'
+import {saveProfile,login,logout,resumeLogin,load,saveDrive,type CollectionData,photoUrl,exportCopy,DriveError} from './drive'
+import {Listing,PublicQueue,currentListing,publish,publicLink,revoke} from './sharing'
 import {samples} from './demo'
 import {blank,emptyProfile,type Profile,title,types,statuses,dateTypes,fold,byCode,nextCode,matches,cross,parents,planImport,type Photo,type Plant} from './catalog'
 
@@ -91,7 +92,13 @@ export default function Home(){
   const [failure,fail]=useState({message:'',kind:''}),[busy,wait]=useState(''),[last,synced]=useState(''),[notice,notify]=useState('')
   const [problems,warn]=useState<string[]>([]),[revision,tick]=useState(0),[conflict,block]=useState(false)
   const [preview,plan]=useState<ReturnType<typeof planImport>|null>(null)
-  const dlg=useRef<HTMLDialogElement>(null),origin=useRef<string|undefined>(undefined)
+  const dlg=useRef<HTMLDialogElement>(null),basePlant=useRef<Plant|undefined>(undefined)
+  const baseProfile=useRef<Profile>(emptyProfile)
+  const [publicQueue]=useState(()=>new PublicQueue())
+  const [publishing,setPublishing]=useState(false),[linkFailure,setLinkFailure]=useState('')
+  const lastRead=useRef(0)
+  const writing=useRef(false)
+  useEffect(()=>()=>publicQueue.cancel(),[publicQueue])
   const [profile,setProfile]=useState(emptyProfile), [input,setInput]=useState(emptyProfile)
   const [listing,setListing]=useState<Listing|null>(null), [shareError,setShareError]=useState('')
   const [profileError,setProfileError]=useState(''), [copied,setCopied]=useState(false)
@@ -112,10 +119,12 @@ export default function Home(){
   const relatives=useMemo(()=>rows.filter(p=>p.id!==draft.id).sort(byCode),[rows,draft.id])
   const visible=data.filter(p=>(!selling||p.aVenda)&&(filter==='Todos'||[p.tipo,p.status].includes(filter))&&matches(p,q,map)).sort(sortBy(order))
   const kids=active?data.filter(r=>parents(r).includes(active.id)).sort(byCode):[]
-  const isNew=!rows.some(r=>r.id===draft.id)
+  const isNew=!basePlant.current
   const locked=!!busy||!!problems.length
+  const syncError=!!linkFailure||!!shareError||!!failure.message&&failure.kind!=='ok'&&!modal
   const clear=()=>fail({message:'',kind:''})
   function error(e:any){
+    if(e.kind==='plantConflict')block(true)
     fail({message:e.message||'Não foi possível concluir. Tente novamente.',kind:e.kind||''})
   }
   function modalTo(m:string){
@@ -127,6 +136,7 @@ export default function Home(){
     plan(null)
     if(!m)set(blank)
   }
+  const backdrop=useBackdrop(modal==='view'&&!busy,close)
   function close(){
     if(busy)return
     if(dirty&&!confirm('Descartar as alterações que ainda não foram salvas?'))return
@@ -148,7 +158,7 @@ export default function Home(){
   function open(p:Plant){set(p);index(0);modalTo('view')}
   function edit(p?:Plant){
     const record=p||{...blank,id:crypto.randomUUID(),codigo:nextCode(rows)}
-    origin.current=versionOf(record.id)
+    basePlant.current=p
     set(record);index(0);modalTo('edit')
   }
   function change(values:Partial<Plant>){mark(true);set(prev=>({...prev,...values}))}
@@ -163,11 +173,35 @@ export default function Home(){
     setTrail(t)
   }
   function signOut(){
+    publicQueue.cancel()
     logout()
     location.reload()
   }
+  function acceptFresh(result:CollectionData){
+    lastRead.current=Date.now()
+    setRows(result.rows);warn(result.problems)
+    setProfile(result.profile);setProfileError(result.profileError)
+  }
+  // Coming back to the tab can pick up changes from another device. Leave
+  // forms and pending writes alone, they reconcile on save.
+  useEffect(()=>{
+    if(!owner||busy||modal||publishing||failure.kind==='auth')return
+    const resume=()=>{
+      if(document.visibilityState!=='hidden'&&Date.now()-lastRead.current>15000)void sync()
+    }
+    const online=()=>{if(linkFailure)void sync();else resume()}
+    window.addEventListener('focus',resume)
+    document.addEventListener('visibilitychange',resume)
+    window.addEventListener('online',online)
+    return ()=>{
+      window.removeEventListener('focus',resume)
+      document.removeEventListener('visibilitychange',resume)
+      window.removeEventListener('online',online)
+    }
+  })
   async function sync(first=false,reconnect=false,restore=false){
-    if(busy)return
+    if(busy||writing.current||publishing)return
+    writing.current=true
     wait(first?'Conectando…':'Atualizando…');clear();notify('')
     try{
       let email=account
@@ -181,20 +215,22 @@ export default function Home(){
         setTemporary(!connected.remembered)
       }
       const result=await load()
-      setRows(result.rows);warn(result.problems)
-      setProfile(result.profile);setProfileError(result.profileError)
-      setListing(null);setShareError('')
-      try{setListing(await currentListing())}catch(e:any){setShareError(e.message)}
+      acceptFresh(result)
+      setListing(null);setShareError('');setLinkFailure('')
+      try{
+        const found=await currentListing(result.profile,result.rows)
+        setListing(found)
+        if(found&&(found.stale||linkFailure)&&!result.profileError&&!result.problems.length)
+          updatePublic(result.profile,result.rows,found,!!linkFailure)
+      }catch(e:any){setShareError(e.message)}
       setAccount(email);setDemo(false);synced(time());tick(v=>v+1)
       if(first){setTree(false);setTrail([]);reset()}
       if(!result.rows.some(p=>p.id===focus))setFocus(result.rows[0]?.id||'')
       if(modal==='edit'){
-        if(versionOf(draft.id)!==origin.current)block(true)
-        else if(result.problems.length)fail({message:'Confira as fichas com erro no Drive e atualize novamente. Seu rascunho continua aberto.',kind:'conflict'})
-        else fail({message:'Coleção atualizada. Revise a ficha e salve quando quiser.',kind:'ok'})
+        if(result.problems.length)fail({message:'Há fichas com erro no Drive. Seu rascunho continua aberto.',kind:'conflict'})
+        else fail({message:'Conexão restabelecida. Seu rascunho continua aberto.',kind:'ok'})
       }else if(modal==='profile'){
-        setInput(result.profile);mark(false)
-        fail({message:'Perfil atualizado do Drive. Confira os dados antes de salvar.',kind:'ok'})
+        fail({message:'Conexão restabelecida. Seu rascunho continua aberto.',kind:'ok'})
       }else if(modal==='backup'){
         plan(null)
         fail({message:'Coleção atualizada. Você já pode retomar o backup.',kind:'ok'})
@@ -202,20 +238,26 @@ export default function Home(){
     }catch(e:any){
       error(e)
       if(reconnect)fail({message:e.message,kind:'auth'})
-    }finally{wait('');setRestoring(false)}
+    }finally{writing.current=false;wait('');setRestoring(false)}
   }
   async function save(remove=false){
-    if(!owner||locked||conflict)return
+    if(!owner||locked||conflict||writing.current)return
     if(remove&&!confirm('Mover a ficha para a lixeira? As fotos serão mantidas no Drive.'))return
+    writing.current=true
     wait(remove?'Excluindo…':'Salvando…');clear();notify('')
     try{
-      const next=await saveDrive({...draft,codigo:draft.codigo.trim(),nome:draft.nome.trim()},rows,remove)
+      let freshProfile=profile,invalid=profileError
+      const next=await saveDrive({...draft,codigo:draft.codigo.trim(),nome:draft.nome.trim()},basePlant.current,remove,result=>{
+        acceptFresh(result)
+        freshProfile=result.profile;invalid=result.profileError
+      })
       setRows(next);modalTo('');setFocus(remove?next[0]?.id||'':draft.id)
       setDemo(false);reset();setTrail([]);synced(time())
       notify(remove?'Ficha movida para a lixeira':'Salvo no Drive')
       if(!next.length)setTree(false)
-      await updatePublic(profile,next)
-    }catch(e:any){error(e)}finally{wait('')}
+      if(!invalid&&!shareError)updatePublic(freshProfile,next,listing,!!linkFailure)
+      else notify('Salvo no Drive. Confira o compartilhamento.')
+    }catch(e:any){error(e)}finally{writing.current=false;wait('')}
   }
   async function attach(files:File[]){
     if(!files.length||busy)return
@@ -227,57 +269,60 @@ export default function Home(){
     }catch{fail({message:'Não consegui ler as fotos. Selecione novamente em JPG ou PNG.',kind:''})}
     finally{wait('')}
   }
-  // Public updates are separate from a successful private save: never retry the
-  // private write, roll it back, or turn on sharing based on a stale session.
-  async function updatePublic(p:Profile,a:Plant[]) {
-    if(profileError||shareError){
-      notify('Salvo no Drive. Confira o compartilhamento antes de divulgar o link.')
-      return
-    }
-    if(!listing) {
-      try {
-        const other=await currentListing()
-        if(other) {
-          setListing({...other,stale:true})
-          notify('Salvo no Drive. O catálogo foi publicado em outro aparelho. Confira o link antes de atualizá-lo.')
-        }
-      } catch {notify('Salvo no Drive. Atualize do Drive para verificar o compartilhamento.')}
-      return
-    }
-    wait('Atualizando o catálogo público…')
-    try {
-      setListing(await publish(p,a,listing))
-      notify('Salvo no Drive e atualizado no link público.')
-    }catch(e:any) {
-      setListing({...listing,stale:true})
-      notify('Salvo no Drive. O link pode mostrar a versão anterior. '+e.message)
-    }
+  // The Drive write is already finished. Never hold the editor or send a
+  // second private write while the existing public copy catches up.
+  function updatePublic(p:Profile,a:Plant[],active=listing,force=false){
+    if(!active)return
+    setPublishing(true);setLinkFailure('')
+    publicQueue.schedule({profile:p,rows:a,listing:active,force,
+      done:latest=>{
+        setListing(latest);setPublishing(false);synced(time())
+        notify('Catálogo público atualizado')
+      },
+      fail:(e:any)=>{
+        setListing({...active,stale:true});setPublishing(false)
+        setLinkFailure(e.message||'Não foi possível atualizar o catálogo público.')
+        if(e.kind==='auth')error(e)
+      }
+    })
   }
-  async function personalize() {
-    if(!owner||busy||profileError)return
+  async function personalize(){
+    if(!owner||busy||profileError||writing.current)return
+    writing.current=true
     wait('Salvando…');clear()
-    try {
-      const p=await saveProfile(input)
+    try{
+      let latest=rows
+      const p=await saveProfile(input,baseProfile.current,result=>{
+        acceptFresh(result);latest=result.rows
+      })
       setProfile(p);modalTo('');synced(time());notify('Perfil salvo no Drive')
-      await updatePublic(p,rows)
-    }catch(e:any){error(e)}finally{wait('')}
+      if(!shareError)updatePublic(p,latest,listing,!!linkFailure)
+    }catch(e:any){error(e)}finally{writing.current=false;wait('')}
   }
   async function share(stop=false) {
-    if(!owner||busy||shareError)return
+    if(!owner||busy||shareError||writing.current)return
+    writing.current=true
     wait('Salvando…');clear();setCopied(false)
     try {
       if(stop&&listing) {
+        publicQueue.cancel();setPublishing(false);setLinkFailure('')
         await revoke(listing);setListing(null);notify('Link desativado.')
         modalTo('');return
       }
-      if(!profileError&&!problems.length)setListing(await publish(profile,rows,listing))
+      if(!listing&&!profileError&&!problems.length){
+        const data=await load()
+        acceptFresh(data)
+        if(data.profileError||data.problems.length)throw Error('Confira os dados da coleção antes de publicar.')
+        setListing(await publish(data.profile,data.rows,null))
+        notify('Catálogo público atualizado');synced(time())
+      }
     }catch(e:any) {
       error(e)
       try {
-        const latest=await currentListing()
+        const latest=await currentListing(profile,rows)
         setListing(latest?{...latest,stale:true}:null)
       } catch(e:any){setShareError(e.message)}
-    }finally{wait('')}
+    }finally{writing.current=false;wait('')}
   }
   async function copyLink(active:Listing) {
     clear()
@@ -314,11 +359,13 @@ export default function Home(){
   async function restore(){
     if(locked||!preview?.added.length)return
     clear()
-    let current=rows,n=0
+    let current=rows,n=0,latest=profile,invalid=profileError
     try{
       for(const p of preview.added){
         wait('Restaurando '+(n+1)+' de '+preview.added.length+'…')
-        current=await saveDrive(p,current)
+        current=await saveDrive(p,undefined,false,data=>{
+          current=data.rows;latest=data.profile;invalid=data.profileError;acceptFresh(data)
+        })
         n++
       }
       modalTo('');reset();setTree(false);setFocus(preview.added[0].id)
@@ -331,7 +378,7 @@ export default function Home(){
       setRows(current)
       if(n){
         setDemo(false);synced(time())
-        if(n===preview.added.length)await updatePublic(profile,current)
+        if(n===preview.added.length&&!invalid&&!shareError)updatePublic(latest,current)
         else if(listing)setListing({...listing,stale:true})
       }
       wait('')
@@ -377,8 +424,13 @@ export default function Home(){
   }
   const feedback=failure.message&&<div className={'feedback '+failure.kind} role={failure.kind==='ok'?'status':'alert'}>
     <span>{failure.message}</span>
-    {account&&(modal||failure.kind==='conflict')&&['conflict','auth'].includes(failure.kind)&&<button type="button" className="outline" disabled={!!busy}
-      onClick={()=>{if(modal!=='profile'||!dirty||confirm('Substituir o perfil em edição pelos dados atuais do Drive?'))sync(false,failure.kind==='auth')}}>{failure.kind==='auth'?'Reconectar ao Google':modal==='edit'?'Atualizar e manter rascunho':'Atualizar do Drive'}</button>}
+    {account&&modal&&failure.kind==='auth'&&<button type="button" className="outline" disabled={!!busy||publishing}
+      onClick={()=>sync(false,true)}>Reconectar ao Google</button>}
+    {modal==='profile'&&failure.kind==='profileConflict'&&<button type="button" className="outline" onClick={()=>{
+      if(confirm('Descartar o rascunho de perfil e usar os dados do Drive?')){
+        baseProfile.current=profile;setInput(profile);mark(false);clear()
+      }
+    }}>Usar perfil do Drive</button>}
   </div>
   if(!account&&!demo&&(restoring||failure.message&&hasSession()))return <main className="login">
     <img src="./plant2.jpg" alt="Sarracenia"/><h1>CarniDex</h1>
@@ -408,8 +460,13 @@ export default function Home(){
       {demo?<div className="account"><span>Exemplos ilustrativos · Somente leitura</span>
         {!account&&<button disabled={!!busy} onClick={()=>sync(true)}>{busy||'Entrar com Google'}</button>}</div>:
         <div className="account"><span>{account}</span>
-          <span role="status" className="syncinfo">{busy||<><Check/>{notice||'Atualizado do Drive'} · {last}</>}</span>
-          <button disabled={!!busy} onClick={()=>sync(false,failure.kind==='auth')}>{failure.kind==='auth'?'Reconectar':'Atualizar do Drive'}</button>
+          <span role="status" aria-live="polite" className={'syncinfo '+(busy?'working':syncError?'failed':publishing?'working':'')}>
+            {busy|| (failure.message&&!modal?'Falha na sincronização':shareError?'Confira o compartilhamento':linkFailure?'Drive sincronizado · Falha no catálogo público':
+              publishing?'Salvo no Drive · Atualizando catálogo público…':<><Check/>{notice||'Atualizado do Drive'} · {last}</>)}
+          </span>
+          <button disabled={!!busy||publishing} onClick={()=>sync(false,failure.kind==='auth')}>
+            {failure.kind==='auth'?'Reconectar':syncError?'Tentar novamente':'Atualizar do Drive'}
+          </button>
           <button disabled={!!busy} onClick={signOut}>Sair</button>
         </div>}
       {!modal&&feedback}
@@ -417,13 +474,13 @@ export default function Home(){
       {!!problems.length&&<p role="alert">Leitura parcial. Confira {problems.slice(0,3).join(', ')} no Drive e atualize para voltar a editar.</p>}
       {owner&&profileError&&<p role="alert">{profileError}</p>}
       {owner&&shareError&&<p role="alert">Não foi possível verificar o link público. {shareError} Atualize do Drive.</p>}
-      {owner&&listing?.stale&&<p className="warning">O link pode estar desatualizado. Atualize do Drive e use Compartilhar para atualizar o link.</p>}
+      {owner&&!publishing&&listing?.stale&&<p className="warning">O link pode mostrar a versão anterior. {linkFailure}</p>}
       <div className="heading"><div className="identity">
         <h1>{tree?'Árvore genealógica':demo?'Coleção de exemplo':title(profile)}</h1>
         {owner&&<ContactLinks profile={profile}/>}
       </div>
       {owner&&<div className="collectionActions">
-        <button className="outline" disabled={!!busy||!!profileError} onClick={()=>{setInput(profile);modalTo('profile')}}><Pencil/>Personalizar</button>
+        <button className="outline" disabled={!!busy||!!profileError} onClick={()=>{baseProfile.current=profile;setInput(profile);modalTo('profile')}}><Pencil/>Personalizar</button>
         <button className="outline" disabled={!!busy||!!shareError} onClick={()=>modalTo('share')}>{listing&&<span className="dot"/>}Compartilhar</button>
         <button className="primary" disabled={locked} onClick={()=>edit()}><Plus/>Nova planta</button>
       </div>}</div>
@@ -461,7 +518,7 @@ export default function Home(){
         </div>
       </>:<p>Cadastre uma planta para visualizar sua genealogia.</p>}
     </main>
-    <dialog ref={dlg} aria-labelledby="dialog-title" onCancel={e=>{e.preventDefault();close()}}>
+    <dialog {...backdrop} ref={dlg} aria-labelledby="dialog-title" onCancel={e=>{e.preventDefault();close()}}>
       <button className="close" aria-label="Fechar" disabled={!!busy} onClick={close}><X/></button>
       {owner&&modal==='profile'&&<form onSubmit={e=>{e.preventDefault();personalize()}}><h2 id="dialog-title">Personalizar coleção</h2>
         {profileField('nome','Nome da coleção','Minha coleção')}
@@ -480,8 +537,8 @@ export default function Home(){
         {listing?<>{!listing.stale&&<><label>Link do catálogo<input id="share-link" readOnly value={publicLink(listing)} onFocus={e=>e.target.select()}/></label>
           <div className="chips"><button className="primary" disabled={!!busy} onClick={()=>copyLink(listing)}>{copied?'Link copiado!':'Copiar link'}</button>
             <a className="outline" href={publicLink(listing)} target="_blank" rel="noopener noreferrer">Ver catálogo ↗</a></div></>}
-          <p>{listing.stale?'O link pode estar desatualizado. Use Atualizar do Drive antes de tentar novamente.':'As alterações salvas atualizam este mesmo link.'}</p>
-          <div className="chips"><button className="outline" disabled={locked||!!profileError||!!shareError} onClick={()=>share()}>Atualizar link</button>
+          <p role="status">{publishing?'Atualizando o catálogo público…':listing.stale?'O link pode estar desatualizado. Confira a sincronização no topo da coleção.':'As alterações salvas atualizam este mesmo link.'}</p>
+          <div className="chips">
             <button className="danger" disabled={!!busy||!!shareError} onClick={()=>{if(confirm('Desativar o acesso de todos pelo link? Uma nova publicação terá outro endereço.'))share(true)}}>Desativar link</button></div>
         </>:<><p>Ao publicar, o CarniDex cria uma cópia separada no seu Drive e a atualiza quando você salva alterações. Você pode desativar o link quando quiser. Visitantes podem guardar cópias do que veem.</p>
           {rows.length?<button className="primary" disabled={locked||!!profileError||!!shareError} onClick={()=>share()}>Publicar e gerar link</button>:<p>Cadastre a primeira planta para gerar um link.</p>}</>}
@@ -557,9 +614,9 @@ export default function Home(){
         <div className="formfoot">
           {feedback}
           {conflict?<div className="feedback" role="alert">
-            <span>Esta ficha mudou no Drive. Guarde seu rascunho com outro código ou descarte as mudanças locais.</span>
+            <span>Você pode guardar o rascunho com outro código ou usar a ficha do Drive.</span>
             <button type="button" className="primary" onClick={()=>{
-              change({id:crypto.randomUUID(),codigo:nextCode(rows)});origin.current=undefined;block(false);clear()
+              change({id:crypto.randomUUID(),codigo:nextCode(rows)});basePlant.current=undefined;block(false);clear()
             }}>Manter como nova planta</button>
             <button type="button" className="outline" onClick={()=>{
               if(!confirm('Descartar o rascunho local?'))return

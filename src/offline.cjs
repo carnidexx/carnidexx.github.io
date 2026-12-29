@@ -69,6 +69,10 @@ async function render(url,guest=false,tab=tabState()) {
       if(u.startsWith('blob:')||u.startsWith('data:'))return fetch(u,opts)
       if(u.startsWith('https://docs.google.com/'))assert.equal(opts.credentials,'omit')
       const payload=typeof opts.body==='string'?Buffer.from(opts.body):opts.body?Buffer.from(await opts.body.arrayBuffer()):null
+      if(tab.before){
+        const overridden=await tab.before(u,opts)
+        if(overridden)return overridden
+      }
       const request={
         url:()=>u,method:()=>opts.method||'GET',headers:()=>({'content-type':opts.body?.type,authorization:opts.headers?.Authorization}),
         postDataJSON:()=>JSON.parse(payload),postDataBuffer:()=>payload
@@ -107,7 +111,17 @@ async function render(url,guest=false,tab=tabState()) {
     await pause(65)
   }
   await pause(80)
-  return {el,all,click,fill,submit,until,document,win,fake,context}
+  async function tap(from,to=from,kind='mouse'){
+    const dialog=el('dialog')
+    dialog.getBoundingClientRect=()=>({top:80,left:120,right:540,bottom:620})
+    const dispatch=(type,x)=>dialog.dispatchEvent(Object.assign(new win.Event(type,{bubbles:true,cancelable:true}),{button:0,clientX:x,clientY:225,pointerType:kind}))
+    dispatch('pointerdown',from)
+    dispatch('pointerup',to)
+    dispatch('click',to)
+    await pause(25)
+  }
+  const published=()=>until(()=>el('.syncinfo')?.textContent.includes('Catálogo público atualizado'))
+  return {el,all,click,fill,submit,until,document,win,fake,context,tap,published}
 }
 async function checkReload(){
   const tab=tabState()
@@ -178,6 +192,13 @@ async function run(){
   await demo.click(demo.el('.forSale'))
   assert.equal(demo.all('article').length,2)
   assert.equal(guestRequests.length,0)
+  await demo.click('Abrir Sarracenia × moorei')
+  await demo.tap(122)
+  await demo.tap(150,40)
+  assert(demo.el('dialog[open]'))
+  await demo.tap(32,32,'touch')
+  assert(!demo.el('dialog[open]'))
+  assert.equal(demo.all('article').length,2)
   const tab=tabState()
   let a=await render(home,false,tab)
   await a.click('Entrar com Google')
@@ -199,13 +220,25 @@ async function run(){
   assert.deepEqual(old,plants.map(p=>p.body))
   assert.equal(writes.length,1)
   await a.click('Abrir Sarracenia × moorei')
+  await a.tap(300)
+  assert(a.el('dialog[open]'))
+  await a.tap(650)
+  assert(!a.el('dialog[open]'))
+  await a.click('Abrir Sarracenia × moorei')
   await a.click('Editar')
+  await a.tap(30)
+  assert(a.el('dialog[open] form'))
+  console.log('OK toque e clique fora nas duas páginas, edição e arrasto protegidos')
   const check=a.el('[type=checkbox]')
   assert(!check.checked)
   check.checked=true
   await a.click(check)
+  tab.requests=[]
   await a.submit()
   assert.deepEqual(JSON.parse(plants[0].body),{...JSON.parse(old[0]),aVenda:true})
+  assert.equal(tab.requests.length,4)
+  assert(!tab.requests.some(u=>u.includes('alt=media')))
+  console.log('OK edição comum em quatro chamadas, sem baixar as fichas de novo')
   await a.click('Compartilhar')
   await a.click('Publicar e gerar link')
   await a.until(()=>a.el('#share-link'))
@@ -250,7 +283,10 @@ async function run(){
     await a.submit()
   }
   await changeSale(false)
-  await a.until(()=>a.document.body.textContent.includes('Salvo no Drive e atualizado no link público.'))
+  assert(a.el('.syncinfo').textContent.includes('Salvo no Drive'))
+  assert(!a.el('button','Nova planta').hasAttribute('disabled'))
+  assert.equal(a.el('button','Atualizar link'),undefined)
+  await a.published()
   b=await render(link,true)
   assert.equal(b.el('.forSale').textContent.trim(),'À venda 0')
   await a.click('Personalizar')
@@ -258,7 +294,7 @@ async function run(){
   await a.fill('Instagram','')
   await a.fill('TikTok','@cerrado')
   await a.submit()
-  await a.until(()=>a.document.body.textContent.includes('Salvo no Drive e atualizado no link público.'))
+  await a.published()
   b=await render(link,true)
   assert.equal(b.all('.contacts a').length,1)
   assert.equal(b.el('.contacts a').href,'https://www.tiktok.com/@cerrado')
@@ -281,20 +317,110 @@ async function run(){
   console.log('OK revogação e novo link')
   fault.public=true
   await changeSale(true)
-  await a.until(()=>a.document.body.textContent.includes('Salvo no Drive. O link pode mostrar'))
+  await a.until(()=>a.document.body.textContent.includes('Falha no catálogo público'))
   assert.equal(JSON.parse(plants[0].body).aVenda,true)
   fault.public=false
-  await a.click('Atualizar do Drive')
+  const savedWrites=writes.filter(([,url])=>url.endsWith(plants[0].id)).length
+  await a.click('Tentar novamente')
+  await a.published()
+  assert.equal(writes.filter(([,url])=>url.endsWith(plants[0].id)).length,savedWrites)
   await a.click('Compartilhar')
-  await a.click('Atualizar link')
-  await a.until(()=>a.el('#share-link'))
+  assert.equal(a.el('#share-link').value,link2)
+  assert(!a.el('button','Atualizar link'))
   await a.click('Fechar')
-  const safe=writes.length
+  // Metadata-only versions and unrelated changes should never block the save.
   increment(plants[0])
+  const remote=(n,changes)=>{
+    plants[n].body=JSON.stringify({...JSON.parse(plants[n].body),...changes})
+    increment(plants[n])
+  }
+  remote(1,{nome:'Outro nome no Drive'})
   await changeSale(false)
-  await a.until(()=>a.document.body.textContent.includes('mudou em outro dispositivo'))
+  await a.published()
+  assert(a.el('button','Abrir Outro nome no Drive'))
+  assert.equal(JSON.parse(plants[0].body).aVenda,false)
+  // Simultaneous changes to different fields of the same record are merged.
+  remote(0,{notas:'Outro dispositivo',extra:'preservado'})
+  await changeSale(true)
+  await a.published()
+  assert.equal(JSON.parse(plants[0].body).notas,'Outro dispositivo')
+  assert.equal(JSON.parse(plants[0].body).extra,'preservado')
+  // Coalesce two fast changes, while the next editor remains usable.
+  const publicWrites=()=>writes.filter(([,url])=>url.endsWith(link2.split('#')[1])).length
+  const oldCount=publicWrites()
+  await changeSale(false)
+  await a.click('Abrir Sarracenia × moorei')
+  await a.click('Editar')
+  await a.fill('Nome científico ou identificação','Nova identificação')
+  await a.submit()
+  await a.published()
+  assert.equal(publicWrites(),oldCount+1)
+  b=await render(link2,true)
+  assert(b.el('button','Abrir Nova identificação'))
+  assert.equal(b.el('.forSale').textContent.trim(),'À venda 0')
+  // A private-only change must not trigger another full public upload.
+  const beforePrivate=publicWrites()
+  await a.click('Abrir Nova identificação')
+  await a.click('Editar')
+  await a.fill('Origem ou cultivador','Origem privada')
+  await a.submit()
+  await a.published()
+  assert.equal(publicWrites(),beforePrivate)
+  assert.equal(JSON.parse(plants[0].body).origem,'Origem privada')
+  let release
+  const held=new Promise(resolve=>{release=resolve})
+  let inFlight=false
+  tab.before=async(url,opts)=>{
+    if(!inFlight&&url.includes('/upload/')&&url.includes(link2.split('#')[1])){
+      inFlight=true
+      await held
+    }
+  }
+  const rename=async(from,to)=>{
+    await a.click('Abrir '+from)
+    await a.click('Editar')
+    await a.fill('Nome científico ou identificação',to)
+    await a.submit()
+  }
+  await rename('Nova identificação','Intermediária')
+  await a.until(()=>inFlight)
+  await rename('Intermediária','Última alteração')
+  await pause(390)
+  assert.equal(JSON.parse(plants[0].body).nome,'Última alteração')
+  release()
+  await a.published()
+  tab.before=null
+  b=await render(link2,true)
+  assert(b.el('button','Abrir Última alteração'))
+  assert(!b.el('button','Abrir Intermediária'))
+  // Simulate a write precondition failure after the initial metadata read.
+  let attempts=0
+  tab.before=async(url,opts)=>{
+    if(url.includes('/upload/')&&url.includes(plants[0].id)&&attempts++===0){
+      remote(0,{origem:'Origem de outro aparelho'})
+      return new Response('',{status:412})
+    }
+  }
+  await rename('Última alteração','Nova identificação')
+  await a.published()
+  assert.equal(attempts,2)
+  assert.equal(JSON.parse(plants[0].body).origem,'Origem de outro aparelho')
+  tab.before=null
+  console.log('OK alteração privada sem envio público, publicação concorrente, nova conferência após mudança no Drive')
+  const safe=writes.length
+  await a.click('Abrir Nova identificação')
+  await a.click('Editar')
+  await a.fill('Nome científico ou identificação','Meu rascunho')
+  remote(0,{nome:'Nome do outro aparelho'})
+  await a.submit()
+  assert(a.el('dialog').textContent.includes('Edições diferentes em nome'))
+  assert(a.all('dialog input').some(n=>n.value==='Meu rascunho'))
+  assert(!a.el('button','Atualizar e manter rascunho'))
   assert.equal(writes.length,safe)
+  await a.click('Usar versão do Drive')
+  assert(a.all('dialog input').some(n=>n.value==='Nome do outro aparelho'))
   await a.click('Fechar')
+  console.log('OK tentativas sem repetir o salvamento, fila, edição simultânea e conflito real')
   const last=files.get(link2.split('#')[1])
   last.permissions[1].role='writer'
   await a.click('Atualizar do Drive')
@@ -304,16 +430,20 @@ async function run(){
   assert(guestRequests.every(x=>x.startsWith(home)||x.startsWith('https://docs.google.com/spreadsheets/d/')))
   console.log('OK erros e conflitos')
   last.permissions[1].role='reader'
-  await a.click('Atualizar do Drive')
+  await a.click('Tentar novamente')
+  await a.published()
+  const safeProfile=writes.length
   const profileFile=[...files.values()].find(f=>f.name==='perfil.carnidex.json')
   await a.click('Personalizar')
+  profileFile.body=JSON.stringify({...JSON.parse(profileFile.body),nome:'Remoto'})
   increment(profileFile)
   await a.fill('Nome da coleção','Outra')
   await a.submit()
-  assert(a.el('dialog').textContent.includes('mudou em outro dispositivo'))
-  assert.equal(writes.length,safe)
+  assert(a.el('dialog').textContent.includes('Edições diferentes em nome'))
+  assert.equal(writes.length,safeProfile)
   await a.click('Fechar')
   await a.click('Atualizar do Drive')
+  await a.published()
   await a.click('Personalizar')
   await a.fill('TikTok','https://evil.example/@bad')
   await a.submit()
@@ -322,6 +452,7 @@ async function run(){
   await a.click('Personalizar')
   await a.fill('TikTok','')
   await a.submit()
+  await a.published()
   b=await render(link2,true)
   assert.equal(b.all('.contacts').length,0)
   console.log('OK conflito de perfil, link inválido, remoção de todos os contatos')
@@ -329,6 +460,7 @@ async function run(){
   await a.fill('Nome científico ou identificação','Sarracenia rubra')
   await a.submit()
   await a.until(()=>a.all('article').length===5)
+  await a.published()
   await a.click('Atualizar do Drive')
   assert.equal(a.all('article').length,5)
   b=await render(link2,true)
@@ -337,6 +469,7 @@ async function run(){
   await a.click('Editar')
   await a.click('Excluir')
   await a.until(()=>a.all('article').length===4)
+  await a.published()
   assert.equal(a.all('article').length,4)
   b=await render(link2,true)
   assert.equal(b.all('article').length,4)
@@ -345,8 +478,8 @@ async function run(){
   record.fotos=Array(240).fill(record.fotos[0])
   plants[0].body=JSON.stringify(record); increment(plants[0])
   await a.click('Atualizar do Drive')
+  await a.published()
   await a.click('Compartilhar')
-  await a.click('Atualizar link')
   await a.until(()=>a.el('#share-link'))
   b=await render(link2,true)
   await b.until(()=>b.all('article').length===4 && !b.el('[role=status]'))
@@ -367,7 +500,7 @@ async function run(){
     const name='SAR-00'+(i+1),id='legacy_'+i
     const body=JSON.stringify({id,nome:'Planta '+(i+1),codigo:name,fotos:[],mae:i===8?'legacy_2':'',data:'2024-09-18',tipoData:i%2?'Germinação':'Aquisição'})
     originals.push(body)
-    files.set(id,{id,name:name+'.planta.json',body,version:'1',mimeType:'application/json',parents:[folder.id]})
+    files.set(id,{id,ownedByMe:true,trashed:false,name:name+'.planta.json',body,version:'1',mimeType:'application/json',parents:[folder.id]})
   }
   const start=writes.length
   const empty=await render(home)
@@ -388,9 +521,23 @@ async function run(){
   await empty.click('Editar')
   const sale=empty.el('[type=checkbox]')
   sale.checked=true;await empty.click(sale);await empty.submit()
+  await empty.published()
   assert.equal(JSON.parse(files.get('legacy_8').body).mae,'legacy_2')
   assert.equal(JSON.parse(files.get('legacy_8').body).tipoData,'Aquisição')
   for(let i=0;i<8;i++)assert.equal(files.get('legacy_'+i).body,originals[i])
   console.log('OK nove fichas antigas sem fotos, datas e vínculos preservados')
+  const sharedSheet=Array.from(files.values()).find(x=>x.appProperties?.carnidexPublic)
+  const sharedBody=sharedSheet.body
+  await empty.click('Abrir Planta 9')
+  await empty.click('Editar')
+  await empty.fill('Nome científico ou identificação','Não publicar após revogação')
+  await empty.submit()
+  await empty.click('Compartilhar')
+  await empty.click('Desativar link')
+  await pause(480)
+  assert.deepEqual(sharedSheet.permissions,[owner])
+  assert.equal(sharedSheet.body,sharedBody)
+  assert(!/drive\.file|sessionStorage|googleapis.com\/drive|access_token|saveDrive|PublicQueue/.test(js('catalogo.js')))
+  console.log('OK revogação durante a fila e isolamento da página pública')
 }
 run().then(()=>process.exit(0)).catch(e=>{console.error(e);process.exit(1)})

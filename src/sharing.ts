@@ -4,7 +4,7 @@ import {chunkSize, maxChunks, readPage} from './publicData'
 
 const mimeType='application/vnd.google-apps.spreadsheet'
 const fields='id,version,trashed,ownedByMe,mimeType,appProperties,permissions(id,type,role,allowFileDiscovery)'
-const conflict='O compartilhamento mudou. Atualize do Drive antes de continuar.'
+const conflict='O compartilhamento mudou. Confira a sincronização no topo da coleção.'
 const unsafe='Confira no Drive as permissões de “CarniDex • Catálogo público”. Mantenha apenas o proprietário e o acesso de leitor pelo link.'
 type Permission={type:string,role:string,id:string,allowFileDiscovery?:boolean}
 type Sheet={id:string,version:string,ownedByMe:boolean,trashed:boolean,mimeType:string,permissions:Permission[],
@@ -25,13 +25,25 @@ async function inspect(id:string):Promise<Sheet> {
   validate(file)
   return file
 }
-export async function currentListing():Promise<Listing|null> {
+// Hash only the fields that affect a public page. Private notes or Drive
+// metadata changes shouldn't require a spreadsheet upload. Store just the hash.
+async function publicRevision(profile:Profile,rows:Plant[]){
+  const selected=rows.map(p=>[p.id,p.nome,p.codigo,p.tipo,p.status,p.aVenda,p.mae,p.pai,p.clone,
+    p.fotos.map(f=>[f.fileId,f.date])]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]),'en'))
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([normalize(profile),selected])))
+  return 'v2-'+Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')
+}
+
+export async function currentListing(profile:Profile,rows:Plant[]):Promise<Listing|null> {
   if(!folderId())return null
   const files=await list<Sheet>("appProperties has { key='carnidexPublic' and value='"+folderId()+"' } and mimeType='"+mimeType+"'",fields)
   const active=files.filter(validate)
   if (active.length>1) throw Error('Há mais de um catálogo público. Restrinja as cópias extras no Drive e atualize.')
   const file=active[0]
-  return file?{id:file.id, version:file.version, stale:file.appProperties.source!==await revision()}:null
+  if(!file)return null
+  const source=file.appProperties.source
+  const expected=source?.startsWith('v2-')?await publicRevision(profile,rows):await revision()
+  return {id:file.id,version:file.version,stale:source!==expected}
 }
 export function publicLink(listing:Listing) {
   return new URL('./catalogo.html#'+listing.id,location.href).href
@@ -39,7 +51,7 @@ export function publicLink(listing:Listing) {
 
 // Only images returned by the authenticated loader may be copied. Re-encoding
 // also removes metadata and prevents disclosure of Drive URLs and photo IDs.
-const previews=new Map<string,string>()
+const previews=new Map<string,string[]>()
 async function jpeg(url:string) {
   if(!url.startsWith('blob:'))throw Error('Atualize as fotos do Drive antes de publicar.')
   if(previews.has(url))return previews.get(url)!
@@ -53,8 +65,9 @@ async function jpeg(url:string) {
   const data=canvas.toDataURL('image/jpeg',.76).split(',')[1]
   canvas.width=canvas.height=0
   if(!data?.startsWith('/9j/'))throw Error('Não foi possível preparar uma foto para publicação.')
-  previews.set(url,data)
-  return data
+  const parts=chunks(data)
+  previews.set(url,parts)
+  return parts
 }
 function encode(value:object) {
   const bytes=new TextEncoder().encode(JSON.stringify(value))
@@ -67,7 +80,7 @@ function chunks(s:string) {
   for(let i=0;i<s.length;i+=chunkSize)pieces.push(s.slice(i,i+chunkSize))
   return pieces
 }
-async function snapshot(profile:Profile, rows:Plant[]) {
+async function snapshot(profile:Profile, rows:Plant[],check:()=>void) {
   const ids=new Map(rows.map((p,i)=>[p.id,String(i+1)]))
   const data=rows.map(p=>({
     id:ids.get(p.id),nome:p.nome,codigo:p.codigo,tipo:p.tipo,status:p.status,aVenda:p.aVenda===true,
@@ -77,13 +90,19 @@ async function snapshot(profile:Profile, rows:Plant[]) {
   const photos=rows.flatMap((p,i)=>p.fotos.map((f,j)=>({i,j,f}))).sort((a,b)=>a.j-b.j)
   const used=new Set<string>()
   const images:string[]=[]
-  for(const {i,j,f} of photos) {
-    const url=await photoUrl(f)
-    used.add(url)
-    const parts=chunks(await jpeg(url))
-    data[i].fotos[j].parts=parts.length
-    images.push(...parts)
+  for(let at=0;at<photos.length;at+=3){
+    check()
+    const batch=photos.slice(at,at+3)
+    const urls=await Promise.all(batch.map(({f})=>photoUrl(f)))
+    for(const [n,{i,j}] of batch.entries()){
+      const url=urls[n]
+      used.add(url)
+      const parts=await jpeg(url)
+      data[i].fotos[j].parts=parts.length
+      images.push(...parts)
+    }
     if(images.length>maxChunks)break
+    if(at%24===21)await new Promise(done=>setTimeout(done,0))
   }
   for(const k of previews.keys())if(!used.has(k))previews.delete(k)
   const head=chunks(encode({format:'CarniDex/1',profile:normalize(profile),rows:data,updated:new Date().toISOString()}))
@@ -100,7 +119,7 @@ async function verifyAnonymous(id:string,nonce:string) {
     if(delay)await new Promise(ok=>setTimeout(ok,delay))
     try {if((await readPage(id,0,1)).revision===nonce)return} catch { /* Drive permission propagation */ }
   }
-  throw Error('A leitura sem login ainda não foi confirmada. Tente atualizar o link.')
+  throw Error('Ainda não foi possível confirmar a leitura sem login.')
 }
 async function removeReader(id:string) {
   const reader=validate(await inspect(id))
@@ -111,13 +130,18 @@ export async function revoke(listing:Listing) {
   // Only a separately tagged, owned spreadsheet can ever reach the ACL endpoint.
   await removeReader(listing.id)
 }
-export async function publish(profile:Profile,rows:Plant[],previous:Listing|null):Promise<Listing> {
+export async function publish(profile:Profile,rows:Plant[],previous:Listing|null,check=()=>{},force=false,expected?:string):Promise<Listing> {
+  check()
+  const initial=expected??await revision()
+  const current=await currentListing(profile,rows)
+  check()
+  if(current?.id!==previous?.id)throw Error(conflict)
+  if(current&&!current.stale&&!force)return current
+  const source=await publicRevision(profile,rows)
+  const {blob,nonce}=await snapshot(profile,rows,check)
+  check()
   await checkCurrent()
-  const {blob,nonce}=await snapshot(profile,rows)
-  const current=await currentListing()
-  if (current?.id!==previous?.id || current?.version!==previous?.version)throw Error(conflict)
-  await checkCurrent()
-  const source=await revision()
+  check()
   const metadata={name:'CarniDex • Catálogo público',mimeType,
     appProperties:{carnidexPublic:folderId(),source}}
   // New sheets start private in My Drive. No permission is applied to a parent,
@@ -126,6 +150,8 @@ export async function publish(profile:Profile,rows:Plant[],previous:Listing|null
     const original=await inspect(current.id)
     if(!validate(original) || original.version!==current.version)throw Error(conflict)
   }
+  if(initial!==await revision())throw Error(conflict)
+  check()
   const uploaded=await upload(metadata,blob,current?.id)
   const id=uploaded.id
   if(current && current.id!==id) throw Error(conflict)
@@ -144,8 +170,48 @@ export async function publish(profile:Profile,rows:Plant[],previous:Listing|null
       catch { throw Error('Não foi possível confirmar a desativação. Confira o acesso à cópia “CarniDex • Catálogo público” no Drive.') }
       throw error
     }
-  } else await verifyAnonymous(id,nonce)
+  } else {check();await verifyAnonymous(id,nonce)}
   const file=await inspect(id)
   if (!validate(file) || file.appProperties.source!==source)throw Error(conflict)
   return {id,version:file.version,stale:false}
+}
+
+// One public writer per tab, newest saved snapshot wins. Superseding a job
+// cannot re-enable a revoked link or retry a private write.
+type Job={
+  profile:Profile,rows:Plant[],listing:Listing,revision:Promise<string>,force:boolean,
+  done:(listing:Listing)=>void,fail:(e:unknown)=>void
+}
+export class PublicQueue {
+  private next?:Job
+  private running=false
+  private ticket=0
+  private timer?:ReturnType<typeof setTimeout>
+  private ready=false
+  schedule(job:Omit<Job,'revision'>){
+    this.cancel()
+    this.next={...job,revision:revision()}
+    this.timer=setTimeout(()=>{this.ready=true;void this.drain()},350)
+  }
+  cancel(){
+    this.ticket++
+    clearTimeout(this.timer)
+    this.next=undefined
+    this.ready=false
+  }
+  private async drain(){
+    if(this.running||!this.next||!this.ready)return
+    const job=this.next, ticket=this.ticket
+    this.next=undefined
+    this.running=true
+    const check=()=>{if(ticket!==this.ticket)throw Error(conflict)}
+    try{
+      const expected=await job.revision
+      if(expected!==await revision())throw Error(conflict)
+      check()
+      const result=await publish(job.profile,job.rows,job.listing,check,job.force,expected)
+      if(ticket===this.ticket)job.done(result)
+    }catch(e){if(ticket===this.ticket)job.fail(e)}
+    finally{this.running=false;void this.drain()}
+  }
 }

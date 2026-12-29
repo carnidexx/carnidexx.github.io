@@ -1,3 +1,4 @@
+import {useBackdrop} from './useBackdrop'
 import {ContactLinks,SocialIcon} from './Contacts'
 import {ReactNode, useState, useEffect, useRef} from 'react'
 import {Network,LayoutGrid,Search,SlidersHorizontal,Rows3,X,Flower2,Check} from 'lucide-react'
@@ -16,7 +17,8 @@ export function Dialog({children,close,busy=false}:{children:ReactNode,close:()=
     d.scrollTo(0,0)
     return ()=>d.close()
   },[])
-  return <dialog ref={ref} onCancel={e=>{e.preventDefault();if(!busy)close()}}>
+  const backdrop=useBackdrop(!busy,close)
+  return <dialog {...backdrop} ref={ref} onCancel={e=>{e.preventDefault();if(!busy)close()}}>
     <button className="close" aria-label="Fechar" onClick={close}><X/></button>
     {children}
   </dialog>

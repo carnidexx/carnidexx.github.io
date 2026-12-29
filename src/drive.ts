@@ -1,12 +1,18 @@
 import {forgetSession,readSession,rememberSession} from './session'
 import {emptyProfile,normalize,type Profile,readPlant,validJpeg,validate,type Photo,type Plant} from './catalog'
 export const base='https://www.googleapis.com/drive/v3/files'
-type FileInfo={id:string,name:string,version:string}
+type FileInfo={id:string,name:string,version:string,md5Checksum?:string}
+// A Drive metadata-only revision need not invalidate unchanged JSON content.
+function sameFile(a:FileInfo,b?:FileInfo){
+  return !!b&&a.id===b.id&&(a.version===b.version||!!a.md5Checksum&&a.md5Checksum===b.md5Checksum)
+}
 const profileName='perfil.carnidex.json'
 let profileFile:FileInfo|undefined, savedProfile:Record<string,unknown>|undefined
 const uploadBase='https://www.googleapis.com/upload/drive/v3/files'
 let token='', folder=''
 let meta=new Map<string,FileInfo>(), cache=new Map<string,Plant>(), index:FileInfo[]=[]
+// Keep legacy fields attached to the exact version we read, never to a draft.
+const rawByPlant=new WeakMap<Plant,any>()
 let sent=new WeakMap<Photo,string>()
 const previews=new Map<string,string>(), pending=new Map<string,Promise<string>>()
 export class DriveError extends Error {
@@ -14,6 +20,7 @@ export class DriveError extends Error {
 }
 function errorFor(status:number) {
   if(status===401) return new DriveError('Sua sessão expirou. Reconecte a mesma conta para continuar.','auth')
+  if(status===412)return new DriveError('A ficha mudou durante o salvamento.','retry')
   if(status===404) return new DriveError('Arquivo não encontrado no Drive.','missing')
   if(status===403) return new DriveError('O Drive recusou a operação. Verifique as permissões e o espaço disponível.')
   return new DriveError('O Drive não respondeu como esperado ('+status+'). Tente novamente.')
@@ -31,7 +38,7 @@ export async function api(url:string,init?:RequestInit){
   const r=await request(url,init)
   return r.status===204?null:r.json()
 }
-export async function list<T=FileInfo>(q:string,fields='id,version,name') {
+export async function list<T=FileInfo>(q:string,fields='id,version,name,md5Checksum') {
   const params=new URLSearchParams({q:q+" and trashed=false and 'me' in owners",fields:'nextPageToken,incompleteSearch,files('+fields+')',pageSize:'1000'})
   const items:T[]=[]
   for(;;){
@@ -99,18 +106,20 @@ export async function pool<A,B>(items:A[],task:(a:A)=>Promise<B>,limit=5){
   return out
 }
 async function records(check=false,includeProfile=false){
+  const children=(id:string)=>list("'"+id+"' in parents and mimeType='application/json'")
+  let entries:FileInfo[]
   if(check||!folder){
-    const folders=await list("appProperties has { key='carnidex' and value='v1' } and mimeType='application/vnd.google-apps.folder'")
+    const [folders,found]=await Promise.all([
+      list("appProperties has { key='carnidex' and value='v1' } and mimeType='application/vnd.google-apps.folder'"),
+      folder?children(folder):null
+    ])
     if(folders.length>1)throw Error('Há duas pastas CarniDex. Confira o Drive antes de continuar.')
     if(folder&&folder!==folders[0]?.id)throw Error('A pasta CarniDex mudou. Confira a lixeira do Drive antes de entrar novamente.')
     if(!folders.length)return []
     folder=folders[0].id
-  }
-  return (await list("'"+folder+"' in parents and mimeType='application/json'")).filter(x=>x.name.endsWith('.planta.json') || (includeProfile && x.name===profileName))
-}
-export function versionOf(id:string){
-  const file=meta.get(id)
-  return file ? file.id+':'+file.version : undefined
+    entries=found??await children(folder)
+  }else entries=await children(folder)
+  return entries.filter(x=>x.name.endsWith('.planta.json') || (includeProfile && x.name===profileName))
 }
 export async function load(){
   const all=await records(true,true)
@@ -122,7 +131,11 @@ export async function load(){
     let raw
     try{raw=await api(base+'/'+file.id+'?alt=media')}
     catch(e){if(e instanceof SyntaxError||e instanceof DriveError&&e.kind==='missing')return null;throw e}
-    try{return readPlant(raw)}catch{return null}
+    try{
+      const plant=readPlant(raw)
+      rawByPlant.set(plant,raw)
+      return plant
+    }catch{return null}
   })
   const rows:Plant[]=[], problems:string[]=[]
   data.forEach((p,i)=>{
@@ -137,11 +150,12 @@ export async function load(){
   index=files
   const profiles=all.filter(f=>f.name===profileName)
   let profile=emptyProfile,profileError=''
+  const cachedProfile=profileFile&&sameFile(profileFile,profiles[0])?savedProfile:undefined
   profileFile=profiles[0]
   savedProfile=undefined
   try{
     if(profiles.length>1)throw Error('Perfil duplicado.')
-    const raw=profileFile?await api(base+'/'+profileFile.id+'?alt=media'):{}
+    const raw=profileFile?(cachedProfile??await api(base+'/'+profileFile.id+'?alt=media')):{}
     if(profileFile&&raw.format!=='CarniDex/profile/1')throw Error('Perfil incompatível.')
     profile=normalize({...emptyProfile,...raw})
     savedProfile=raw
@@ -176,73 +190,131 @@ export function photoUrl(f:Photo):Promise<string>{
   }).finally(()=>pending.delete(id)))
   return pending.get(id)!
 }
-async function write(name:string,blob:Blob,id=''):Promise<FileInfo>{
+async function write(name:string,blob:Blob,id='',headers:Record<string,string>={}):Promise<FileInfo>{
   const boundary='carni'+crypto.randomUUID()
   const body=new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n',JSON.stringify(id?{name}:{name,parents:[folder]}),'\r\n--'+boundary+'\r\nContent-Type: '+blob.type+'\r\n\r\n',blob,'\r\n--'+boundary+'--'],{type:'multipart/related; boundary='+boundary})
-  const result=await api('https://www.googleapis.com/upload/drive/v3/files'+(id?'/'+id:'')+'?uploadType=multipart&fields=id,version',{method:id?'PATCH':'POST',body})
+  const result=await api('https://www.googleapis.com/upload/drive/v3/files'+(id?'/'+id:'')+'?uploadType=multipart&fields=id,version,md5Checksum',{method:id?'PATCH':'POST',body,headers})
   return {...result,name}
 }
 async function unchanged(profile=false){
   const entries=await records(true,profile)
   if(profile){
     const profiles=entries.filter(f=>f.name===profileName)
-    if(!savedProfile||(profileFile?profiles.length!==1||profiles[0].id!==profileFile.id||profiles[0].version!==profileFile.version:profiles.length>0))
+    if(!savedProfile||(profileFile?profiles.length!==1||!sameFile(profileFile,profiles[0]):profiles.length>0))
       throw new DriveError('O perfil mudou em outro dispositivo. Atualize do Drive antes de salvar.','conflict')
   }
   const files=entries.filter(f=>f.name.endsWith('.planta.json'))
-  const versions=new Map(files.map(x=>[x.id,x.version]))
-  if(files.length!==index.length||index.some(x=>x.version!==versions.get(x.id)))throw new DriveError('A coleção mudou em outro dispositivo. Atualize para continuar.','conflict')
+  const versions=new Map(files.map(x=>[x.id,x]))
+  if(files.length!==index.length||index.some(x=>!sameFile(x,versions.get(x.id))))throw new DriveError('A coleção mudou em outro dispositivo. Atualize para continuar.','conflict')
 }
-export async function saveDrive(p:Plant,rows:Plant[],remove=false):Promise<Plant[]>{
-  if(!token)throw new DriveError('Reconecte o Drive.','auth')
-  validate(p,rows,remove)
-  if(index.length!==meta.size)throw Error('Há fichas que não puderam ser lidas. Confira o Drive antes de salvar.')
-  await unchanged()
-  const old=meta.get(p.id)
-  const others=rows.filter(x=>x.id!==p.id)
-  if(remove){
-    if(!old)throw Error('A ficha já não está na coleção.')
-    await api(base+'/'+old.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:'{"trashed":true}'})
-    meta.delete(p.id)
-    index=index.filter(f=>f.id!==old.id)
-    cache.delete(old.id+':'+old.version)
-    return others
+export type CollectionData=Awaited<ReturnType<typeof load>>
+type Fresh=(result:CollectionData)=>void
+const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b)
+const fields:Record<string,string>={codigo:'código',nome:'nome',tipo:'tipo',status:'situação',
+  notas:'observações',origem:'origem',tipoData:'tipo de data',data:'data',aVenda:'venda',
+  fotos:'fotos',mae:'planta mãe',pai:'doadora de pólen',clone:'divisão',
+  whatsapp:'WhatsApp',instagram:'Instagram',tiktok:'TikTok'}
+
+// Three-way merge. A list of photos is one ordered value, never silently
+// concatenate two different reorderings or bring back a deleted photo.
+function merge<T extends Plant|Profile>(base:T,draft:T,latest:T,profile=false):T{
+  const out={...latest}
+  const collisions:string[]=[]
+  for(const k of Object.keys(draft) as (keyof T)[]){
+    if(same(draft[k],base[k]))continue
+    if(!same(latest[k],base[k])&&!same(latest[k],draft[k]))collisions.push(fields[String(k)]||String(k))
+    else out[k]=draft[k]
   }
+  if(collisions.length)throw new DriveError('Edições diferentes em '+collisions.join(', ')+'. Seu rascunho foi mantido.',profile?'profileConflict':'plantConflict')
+  return out
+}
+
+async function guard(file:FileInfo):Promise<Record<string,string>>{
+  const res=await request(base+'/'+file.id+'?fields=id,version,md5Checksum,ownedByMe,trashed,parents')
+  const live=await res.json()
+  if(!sameFile(file,live)||!live.ownedByMe||live.trashed||!live.parents?.includes(folder))
+    throw new DriveError('O Drive ainda está sincronizando essa ficha. Tente salvar de novo.','retry')
+  const tag=res.headers.get('ETag')
+  return tag&&tag.startsWith('"')?{'If-Match':tag}:{}
+}
+
+async function ensureFolder(){
   if(!folder)folder=(await api(base,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'CarniDex',mimeType:'application/vnd.google-apps.folder',appProperties:{carnidex:'v1'}})})).id
-  const fotos:Photo[]=[]
-  let uploaded=false
-  for(const f of p.fotos){
-    let fileId=f.fileId||sent.get(f)
-    if(!fileId&&f.url){
+}
+
+// Retry only precondition failures, never replay a write after an ambiguous
+// network error. Both attempts keep the initial editor's base, not the refresh.
+async function withLatest<T>(accept:Fresh,operation:(data:CollectionData)=>Promise<T>):Promise<T>{
+  for(let attempt=0;;attempt++){
+    const data=await load()
+    accept(data)
+    if(data.problems.length)throw Error('Há fichas ilegíveis no Drive. Seu rascunho foi mantido.')
+    try{return await operation(data)}
+    catch(e){
+      if(attempt||!(e instanceof DriveError)||!['retry','missing'].includes(e.kind))throw e
+      await new Promise(resolve=>setTimeout(resolve,160))
+    }
+  }
+}
+
+export async function saveDrive(p:Plant,basePlant:Plant|undefined,remove:boolean,accept:Fresh):Promise<Plant[]>{
+  if(!token)throw new DriveError('Reconecte o Drive.','auth')
+  if(index.length!==meta.size)throw Error('Confira as fichas com erro no Drive antes de salvar.')
+  const originalId=basePlant?meta.get(basePlant.id)?.id:undefined
+  if(!remove&&(!p.nome.trim()||!p.codigo.trim()))throw Error('Preencha nome e código.')
+  // Only new attachments require an upload. Finish these before the final
+  // validation so a slow upload cannot hide intervening edits.
+  if(!remove&&p.fotos.some(f=>!f.fileId&&f.url)){
+    if(!folder){await records(true);await ensureFolder()}
+    for(const f of p.fotos){
+      if(f.fileId||!f.url||sent.has(f))continue
       if(!validJpeg(f.url))throw Error('Foto inválida. Adicione uma imagem em JPG.')
       const blob=await (await fetch(f.url)).blob()
-      fileId=(await write(p.codigo+'-'+crypto.randomUUID()+'.jpg',blob)).id
+      const fileId=(await write(p.codigo+'-'+crypto.randomUUID()+'.jpg',blob)).id
       sent.set(f,fileId)
       previews.set(fileId,URL.createObjectURL(blob))
-      uploaded=true
     }
-    fotos.push({fileId:fileId||'',date:f.date})
   }
-  if(uploaded)await unchanged()
-  // Preserve unrecognized fields from the same verified version of an older file.
-  const plant={...p,fotos}
-  let stored=plant
-  if(old){
-    const original=await api(base+'/'+old.id+'?alt=media')
-    if(original.id!==p.id||!Array.isArray(original.fotos))throw new DriveError('A ficha mudou. Atualize do Drive.','conflict')
-    const byId=new Map<string,Photo>(original.fotos.map((f:Photo)=>[f.fileId||'',f] as const))
-    stored={...original,...plant,fotos:fotos.map(f=>{
+  const normalized={...p,fotos:p.fotos.map(f=>({fileId:f.fileId||sent.get(f)||'',date:f.date}))}
+  return withLatest(accept,async({rows})=>{
+    const latest=rows.find(x=>x.id===p.id),old=meta.get(p.id)
+    if(basePlant&&(!latest||!old||originalId!==old.id))
+      throw new DriveError('A ficha foi removida ou substituída no Drive. Seu rascunho foi mantido.','plantConflict')
+    if(!basePlant&&latest){
+      if(!remove&&same(latest,normalized))return rows
+      throw new DriveError('Já existe uma ficha com essa identificação.','plantConflict')
+    }
+    if(remove&&(!old||!latest||!same(basePlant,latest)))
+      throw new DriveError('A ficha foi alterada no Drive. Confira a versão mais recente antes de excluir.','plantConflict')
+    const plant=basePlant&&latest?merge(basePlant,normalized,latest):normalized
+    validate(plant,rows,remove)
+    const others=rows.filter(x=>x.id!==plant.id)
+    if(remove&&old){
+      const headers=await guard(old)
+      await api(base+'/'+old.id,{method:'PATCH',headers:{...headers,'Content-Type':'application/json'},body:'{"trashed":true}'})
+      meta.delete(plant.id)
+      index=index.filter(f=>f.id!==old.id)
+      cache.delete(old.id+':'+old.version)
+      return others
+    }
+    if(latest&&same(latest,plant))return rows
+    const raw=latest?rawByPlant.get(latest):undefined
+    if(old&&(!raw||raw.id!==plant.id||!Array.isArray(raw.fotos)))throw Error('Não foi possível conferir a ficha original.')
+    const byId=new Map<string,Photo>((raw?.fotos||[]).map((f:Photo)=>[f.fileId||'',f]))
+    const stored={...raw,...plant,fotos:plant.fotos.map(f=>{
       const {url,...data}={...byId.get(f.fileId||''),...f}
       return data
     })}
-    await unchanged()
-  }
-  const file=await write(p.codigo+'-'+p.id+'.planta.json',new Blob([JSON.stringify(stored)],{type:'application/json'}),old?.id)
-  if(old)cache.delete(old.id+':'+old.version)
-  cache.set(file.id+':'+file.version,plant)
-  index=[file,...index.filter(x=>x.id!==file.id)]
-  meta.set(p.id,file)
-  return [plant,...others]
+    await ensureFolder()
+    const headers=old?await guard(old):{}
+    const file=await write(plant.codigo+'-'+plant.id+'.planta.json',new Blob([JSON.stringify(stored)],{type:'application/json'}),old?.id,headers)
+    if(old)cache.delete(old.id+':'+old.version)
+    rawByPlant.set(plant,stored)
+    cache.set(file.id+':'+file.version,plant)
+    index=[file,...index.filter(x=>x.id!==file.id)]
+    meta.set(plant.id,file)
+    return [plant,...others]
+  })
 }
 
 export async function exportCopy(rows:Plant[],progress:(n:number)=>void){
@@ -305,13 +377,17 @@ export async function revision() {
   return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')
 }
 
-export async function saveProfile(input:Profile){
-  if(!token||!savedProfile)throw Error('Atualize o perfil do Drive antes de salvar.')
-  const p=normalize(input)
-  await unchanged(true)
-  if(!folder)folder=(await api(base,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'CarniDex',mimeType:'application/vnd.google-apps.folder',appProperties:{carnidex:'v1'}})})).id
-  const data={...savedProfile,format:'CarniDex/profile/1',...p}
-  profileFile=await write(profileName,new Blob([JSON.stringify(data)],{type:'application/json'}),profileFile?.id)
-  savedProfile=data
-  return p
+export async function saveProfile(input:Profile,original:Profile,accept:Fresh){
+  const draft=normalize(input)
+  return withLatest(accept,async data=>{
+    if(!token||!savedProfile||data.profileError)throw Error('Não foi possível conferir o perfil do Drive.')
+    const p=merge(original,draft,data.profile,true)
+    if(same(p,data.profile))return p
+    await ensureFolder()
+    const stored={...savedProfile,format:'CarniDex/profile/1',...p}
+    const headers=profileFile?await guard(profileFile):{}
+    profileFile=await write(profileName,new Blob([JSON.stringify(stored)],{type:'application/json'}),profileFile?.id,headers)
+    savedProfile=stored
+    return p
+  })
 }
