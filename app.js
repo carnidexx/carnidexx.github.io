@@ -557,6 +557,40 @@ function ContactLinks({
 }
 
 })(modules["./Contacts"],resolve);
+modules["./useBackdrop"]={};
+((exports,require)=>{
+"use strict";
+
+Object.defineProperty(exports, "__esModule", {
+  value: true
+});
+exports.useBackdrop = useBackdrop;
+var _react = require("react");
+// A native dialog sends backdrop events to the dialog itself, just like its
+// white padding. Close only when the entire click/tap started and ended outside.
+function outside(e) {
+  if (e.target !== e.currentTarget || e.button !== 0) return false;
+  const box = e.currentTarget.getBoundingClientRect();
+  return e.clientX < box.left || e.clientX >= box.right || e.clientY < box.top || e.clientY >= box.bottom;
+}
+function useBackdrop(enabled, close) {
+  const started = (0, _react.useRef)(false);
+  return {
+    onPointerDownCapture(e) {
+      started.current = enabled && outside(e);
+    },
+    onPointerCancel() {
+      started.current = false;
+    },
+    onClick(e) {
+      const dismiss = enabled && started.current && outside(e);
+      started.current = false;
+      if (dismiss) close();
+    }
+  };
+}
+
+})(modules["./useBackdrop"],resolve);
 modules["./session"]={};
 ((exports,require)=>{
 "use strict";
@@ -683,10 +717,13 @@ exports.revision = revision;
 exports.saveDrive = saveDrive;
 exports.saveProfile = saveProfile;
 exports.upload = upload;
-exports.versionOf = versionOf;
 var _session = require("./session");
 var _catalog = require("./catalog");
 const base = exports.base = 'https://www.googleapis.com/drive/v3/files';
+// A Drive metadata-only revision need not invalidate unchanged JSON content.
+function sameFile(a, b) {
+  return !!b && a.id === b.id && (a.version === b.version || !!a.md5Checksum && a.md5Checksum === b.md5Checksum);
+}
 const profileName = 'perfil.carnidex.json';
 let profileFile, savedProfile;
 const uploadBase = 'https://www.googleapis.com/upload/drive/v3/files';
@@ -695,6 +732,8 @@ let token = '',
 let meta = new Map(),
   cache = new Map(),
   index = [];
+// Keep legacy fields attached to the exact version we read, never to a draft.
+const rawByPlant = new WeakMap();
 let sent = new WeakMap();
 const previews = new Map(),
   pending = new Map();
@@ -707,6 +746,7 @@ class DriveError extends Error {
 exports.DriveError = DriveError;
 function errorFor(status) {
   if (status === 401) return new DriveError('Sua sessão expirou. Reconecte a mesma conta para continuar.', 'auth');
+  if (status === 412) return new DriveError('A ficha mudou durante o salvamento.', 'retry');
   if (status === 404) return new DriveError('Arquivo não encontrado no Drive.', 'missing');
   if (status === 403) return new DriveError('O Drive recusou a operação. Verifique as permissões e o espaço disponível.');
   return new DriveError('O Drive não respondeu como esperado (' + status + '). Tente novamente.');
@@ -734,7 +774,7 @@ async function api(url, init) {
   const r = await request(url, init);
   return r.status === 204 ? null : r.json();
 }
-async function list(q, fields = 'id,version,name') {
+async function list(q, fields = 'id,version,name,md5Checksum') {
   const params = new URLSearchParams({
     q: q + " and trashed=false and 'me' in owners",
     fields: 'nextPageToken,incompleteSearch,files(' + fields + ')',
@@ -838,19 +878,18 @@ async function pool(items, task, limit = 5) {
   return out;
 }
 async function records(check = false, includeProfile = false) {
+  const children = id => list("'" + id + "' in parents and mimeType='application/json'");
+  let entries;
   if (check || !folder) {
     var _folders$;
-    const folders = await list("appProperties has { key='carnidex' and value='v1' } and mimeType='application/vnd.google-apps.folder'");
+    const [folders, found] = await Promise.all([list("appProperties has { key='carnidex' and value='v1' } and mimeType='application/vnd.google-apps.folder'"), folder ? children(folder) : null]);
     if (folders.length > 1) throw Error('Há duas pastas CarniDex. Confira o Drive antes de continuar.');
     if (folder && folder !== ((_folders$ = folders[0]) === null || _folders$ === void 0 ? void 0 : _folders$.id)) throw Error('A pasta CarniDex mudou. Confira a lixeira do Drive antes de entrar novamente.');
     if (!folders.length) return [];
     folder = folders[0].id;
-  }
-  return (await list("'" + folder + "' in parents and mimeType='application/json'")).filter(x => x.name.endsWith('.planta.json') || includeProfile && x.name === profileName);
-}
-function versionOf(id) {
-  const file = meta.get(id);
-  return file ? file.id + ':' + file.version : undefined;
+    entries = found !== null && found !== void 0 ? found : await children(folder);
+  } else entries = await children(folder);
+  return entries.filter(x => x.name.endsWith('.planta.json') || includeProfile && x.name === profileName);
 }
 async function load() {
   const all = await records(true, true);
@@ -868,7 +907,9 @@ async function load() {
       throw e;
     }
     try {
-      return (0, _catalog.readPlant)(raw);
+      const plant = (0, _catalog.readPlant)(raw);
+      rawByPlant.set(plant, raw);
+      return plant;
     } catch {
       return null;
     }
@@ -891,11 +932,12 @@ async function load() {
   const profiles = all.filter(f => f.name === profileName);
   let profile = _catalog.emptyProfile,
     profileError = '';
+  const cachedProfile = profileFile && sameFile(profileFile, profiles[0]) ? savedProfile : undefined;
   profileFile = profiles[0];
   savedProfile = undefined;
   try {
     if (profiles.length > 1) throw Error('Perfil duplicado.');
-    const raw = profileFile ? await api(base + '/' + profileFile.id + '?alt=media') : {};
+    const raw = profileFile ? cachedProfile !== null && cachedProfile !== void 0 ? cachedProfile : await api(base + '/' + profileFile.id + '?alt=media') : {};
     if (profileFile && raw.format !== 'CarniDex/profile/1') throw Error('Perfil incompatível.');
     profile = (0, _catalog.normalize)({
       ..._catalog.emptyProfile,
@@ -942,7 +984,7 @@ function photoUrl(f) {
   }).finally(() => pending.delete(id)));
   return pending.get(id);
 }
-async function write(name, blob, id = '') {
+async function write(name, blob, id = '', headers = {}) {
   const boundary = 'carni' + crypto.randomUUID();
   const body = new Blob(['--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n', JSON.stringify(id ? {
     name
@@ -952,9 +994,10 @@ async function write(name, blob, id = '') {
   }), '\r\n--' + boundary + '\r\nContent-Type: ' + blob.type + '\r\n\r\n', blob, '\r\n--' + boundary + '--'], {
     type: 'multipart/related; boundary=' + boundary
   });
-  const result = await api('https://www.googleapis.com/upload/drive/v3/files' + (id ? '/' + id : '') + '?uploadType=multipart&fields=id,version', {
+  const result = await api('https://www.googleapis.com/upload/drive/v3/files' + (id ? '/' + id : '') + '?uploadType=multipart&fields=id,version,md5Checksum', {
     method: id ? 'PATCH' : 'POST',
-    body
+    body,
+    headers
   });
   return {
     ...result,
@@ -965,33 +1008,57 @@ async function unchanged(profile = false) {
   const entries = await records(true, profile);
   if (profile) {
     const profiles = entries.filter(f => f.name === profileName);
-    if (!savedProfile || (profileFile ? profiles.length !== 1 || profiles[0].id !== profileFile.id || profiles[0].version !== profileFile.version : profiles.length > 0)) throw new DriveError('O perfil mudou em outro dispositivo. Atualize do Drive antes de salvar.', 'conflict');
+    if (!savedProfile || (profileFile ? profiles.length !== 1 || !sameFile(profileFile, profiles[0]) : profiles.length > 0)) throw new DriveError('O perfil mudou em outro dispositivo. Atualize do Drive antes de salvar.', 'conflict');
   }
   const files = entries.filter(f => f.name.endsWith('.planta.json'));
-  const versions = new Map(files.map(x => [x.id, x.version]));
-  if (files.length !== index.length || index.some(x => x.version !== versions.get(x.id))) throw new DriveError('A coleção mudou em outro dispositivo. Atualize para continuar.', 'conflict');
+  const versions = new Map(files.map(x => [x.id, x]));
+  if (files.length !== index.length || index.some(x => !sameFile(x, versions.get(x.id)))) throw new DriveError('A coleção mudou em outro dispositivo. Atualize para continuar.', 'conflict');
 }
-async function saveDrive(p, rows, remove = false) {
-  if (!token) throw new DriveError('Reconecte o Drive.', 'auth');
-  (0, _catalog.validate)(p, rows, remove);
-  if (index.length !== meta.size) throw Error('Há fichas que não puderam ser lidas. Confira o Drive antes de salvar.');
-  await unchanged();
-  const old = meta.get(p.id);
-  const others = rows.filter(x => x.id !== p.id);
-  if (remove) {
-    if (!old) throw Error('A ficha já não está na coleção.');
-    await api(base + '/' + old.id, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: '{"trashed":true}'
-    });
-    meta.delete(p.id);
-    index = index.filter(f => f.id !== old.id);
-    cache.delete(old.id + ':' + old.version);
-    return others;
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const fields = {
+  codigo: 'código',
+  nome: 'nome',
+  tipo: 'tipo',
+  status: 'situação',
+  notas: 'observações',
+  origem: 'origem',
+  tipoData: 'tipo de data',
+  data: 'data',
+  aVenda: 'venda',
+  fotos: 'fotos',
+  mae: 'planta mãe',
+  pai: 'doadora de pólen',
+  clone: 'divisão',
+  whatsapp: 'WhatsApp',
+  instagram: 'Instagram',
+  tiktok: 'TikTok'
+};
+
+// Three-way merge. A list of photos is one ordered value, never silently
+// concatenate two different reorderings or bring back a deleted photo.
+function merge(base, draft, latest, profile = false) {
+  const out = {
+    ...latest
+  };
+  const collisions = [];
+  for (const k of Object.keys(draft)) {
+    if (same(draft[k], base[k])) continue;
+    if (!same(latest[k], base[k]) && !same(latest[k], draft[k])) collisions.push(fields[String(k)] || String(k));else out[k] = draft[k];
   }
+  if (collisions.length) throw new DriveError('Edições diferentes em ' + collisions.join(', ') + '. Seu rascunho foi mantido.', profile ? 'profileConflict' : 'plantConflict');
+  return out;
+}
+async function guard(file) {
+  var _live$parents;
+  const res = await request(base + '/' + file.id + '?fields=id,version,md5Checksum,ownedByMe,trashed,parents');
+  const live = await res.json();
+  if (!sameFile(file, live) || !live.ownedByMe || live.trashed || !((_live$parents = live.parents) !== null && _live$parents !== void 0 && _live$parents.includes(folder))) throw new DriveError('O Drive ainda está sincronizando essa ficha. Tente salvar de novo.', 'retry');
+  const tag = res.headers.get('ETag');
+  return tag && tag.startsWith('"') ? {
+    'If-Match': tag
+  } : {};
+}
+async function ensureFolder() {
   if (!folder) folder = (await api(base, {
     method: 'POST',
     headers: {
@@ -1005,38 +1072,89 @@ async function saveDrive(p, rows, remove = false) {
       }
     })
   })).id;
-  const fotos = [];
-  let uploaded = false;
-  for (const f of p.fotos) {
-    let fileId = f.fileId || sent.get(f);
-    if (!fileId && f.url) {
+}
+
+// Retry only precondition failures, never replay a write after an ambiguous
+// network error. Both attempts keep the initial editor's base, not the refresh.
+async function withLatest(accept, operation) {
+  for (let attempt = 0;; attempt++) {
+    const data = await load();
+    accept(data);
+    if (data.problems.length) throw Error('Há fichas ilegíveis no Drive. Seu rascunho foi mantido.');
+    try {
+      return await operation(data);
+    } catch (e) {
+      if (attempt || !(e instanceof DriveError) || !['retry', 'missing'].includes(e.kind)) throw e;
+      await new Promise(resolve => setTimeout(resolve, 160));
+    }
+  }
+}
+async function saveDrive(p, basePlant, remove, accept) {
+  var _meta$get;
+  if (!token) throw new DriveError('Reconecte o Drive.', 'auth');
+  if (index.length !== meta.size) throw Error('Confira as fichas com erro no Drive antes de salvar.');
+  const originalId = basePlant ? (_meta$get = meta.get(basePlant.id)) === null || _meta$get === void 0 ? void 0 : _meta$get.id : undefined;
+  if (!remove && (!p.nome.trim() || !p.codigo.trim())) throw Error('Preencha nome e código.');
+  // Only new attachments require an upload. Finish these before the final
+  // validation so a slow upload cannot hide intervening edits.
+  if (!remove && p.fotos.some(f => !f.fileId && f.url)) {
+    if (!folder) {
+      await records(true);
+      await ensureFolder();
+    }
+    for (const f of p.fotos) {
+      if (f.fileId || !f.url || sent.has(f)) continue;
       if (!(0, _catalog.validJpeg)(f.url)) throw Error('Foto inválida. Adicione uma imagem em JPG.');
       const blob = await (await fetch(f.url)).blob();
-      fileId = (await write(p.codigo + '-' + crypto.randomUUID() + '.jpg', blob)).id;
+      const fileId = (await write(p.codigo + '-' + crypto.randomUUID() + '.jpg', blob)).id;
       sent.set(f, fileId);
       previews.set(fileId, URL.createObjectURL(blob));
-      uploaded = true;
     }
-    fotos.push({
-      fileId: fileId || '',
-      date: f.date
-    });
   }
-  if (uploaded) await unchanged();
-  // Preserve unrecognized fields from the same verified version of an older file.
-  const plant = {
+  const normalized = {
     ...p,
-    fotos
+    fotos: p.fotos.map(f => ({
+      fileId: f.fileId || sent.get(f) || '',
+      date: f.date
+    }))
   };
-  let stored = plant;
-  if (old) {
-    const original = await api(base + '/' + old.id + '?alt=media');
-    if (original.id !== p.id || !Array.isArray(original.fotos)) throw new DriveError('A ficha mudou. Atualize do Drive.', 'conflict');
-    const byId = new Map(original.fotos.map(f => [f.fileId || '', f]));
-    stored = {
-      ...original,
+  return withLatest(accept, async ({
+    rows
+  }) => {
+    const latest = rows.find(x => x.id === p.id),
+      old = meta.get(p.id);
+    if (basePlant && (!latest || !old || originalId !== old.id)) throw new DriveError('A ficha foi removida ou substituída no Drive. Seu rascunho foi mantido.', 'plantConflict');
+    if (!basePlant && latest) {
+      if (!remove && same(latest, normalized)) return rows;
+      throw new DriveError('Já existe uma ficha com essa identificação.', 'plantConflict');
+    }
+    if (remove && (!old || !latest || !same(basePlant, latest))) throw new DriveError('A ficha foi alterada no Drive. Confira a versão mais recente antes de excluir.', 'plantConflict');
+    const plant = basePlant && latest ? merge(basePlant, normalized, latest) : normalized;
+    (0, _catalog.validate)(plant, rows, remove);
+    const others = rows.filter(x => x.id !== plant.id);
+    if (remove && old) {
+      const headers = await guard(old);
+      await api(base + '/' + old.id, {
+        method: 'PATCH',
+        headers: {
+          ...headers,
+          'Content-Type': 'application/json'
+        },
+        body: '{"trashed":true}'
+      });
+      meta.delete(plant.id);
+      index = index.filter(f => f.id !== old.id);
+      cache.delete(old.id + ':' + old.version);
+      return others;
+    }
+    if (latest && same(latest, plant)) return rows;
+    const raw = latest ? rawByPlant.get(latest) : undefined;
+    if (old && (!raw || raw.id !== plant.id || !Array.isArray(raw.fotos))) throw Error('Não foi possível conferir a ficha original.');
+    const byId = new Map(((raw === null || raw === void 0 ? void 0 : raw.fotos) || []).map(f => [f.fileId || '', f]));
+    const stored = {
+      ...raw,
       ...plant,
-      fotos: fotos.map(f => {
+      fotos: plant.fotos.map(f => {
         const {
           url,
           ...data
@@ -1047,16 +1165,18 @@ async function saveDrive(p, rows, remove = false) {
         return data;
       })
     };
-    await unchanged();
-  }
-  const file = await write(p.codigo + '-' + p.id + '.planta.json', new Blob([JSON.stringify(stored)], {
-    type: 'application/json'
-  }), old === null || old === void 0 ? void 0 : old.id);
-  if (old) cache.delete(old.id + ':' + old.version);
-  cache.set(file.id + ':' + file.version, plant);
-  index = [file, ...index.filter(x => x.id !== file.id)];
-  meta.set(p.id, file);
-  return [plant, ...others];
+    await ensureFolder();
+    const headers = old ? await guard(old) : {};
+    const file = await write(plant.codigo + '-' + plant.id + '.planta.json', new Blob([JSON.stringify(stored)], {
+      type: 'application/json'
+    }), old === null || old === void 0 ? void 0 : old.id, headers);
+    if (old) cache.delete(old.id + ':' + old.version);
+    rawByPlant.set(plant, stored);
+    cache.set(file.id + ':' + file.version, plant);
+    index = [file, ...index.filter(x => x.id !== file.id)];
+    meta.set(plant.id, file);
+    return [plant, ...others];
+  });
 }
 async function exportCopy(rows, progress) {
   await unchanged();
@@ -1139,34 +1259,26 @@ async function revision() {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
 }
-async function saveProfile(input) {
-  var _profileFile;
-  if (!token || !savedProfile) throw Error('Atualize o perfil do Drive antes de salvar.');
-  const p = (0, _catalog.normalize)(input);
-  await unchanged(true);
-  if (!folder) folder = (await api(base, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      name: 'CarniDex',
-      mimeType: 'application/vnd.google-apps.folder',
-      appProperties: {
-        carnidex: 'v1'
-      }
-    })
-  })).id;
-  const data = {
-    ...savedProfile,
-    format: 'CarniDex/profile/1',
-    ...p
-  };
-  profileFile = await write(profileName, new Blob([JSON.stringify(data)], {
-    type: 'application/json'
-  }), (_profileFile = profileFile) === null || _profileFile === void 0 ? void 0 : _profileFile.id);
-  savedProfile = data;
-  return p;
+async function saveProfile(input, original, accept) {
+  const draft = (0, _catalog.normalize)(input);
+  return withLatest(accept, async data => {
+    var _profileFile;
+    if (!token || !savedProfile || data.profileError) throw Error('Não foi possível conferir o perfil do Drive.');
+    const p = merge(original, draft, data.profile, true);
+    if (same(p, data.profile)) return p;
+    await ensureFolder();
+    const stored = {
+      ...savedProfile,
+      format: 'CarniDex/profile/1',
+      ...p
+    };
+    const headers = profileFile ? await guard(profileFile) : {};
+    profileFile = await write(profileName, new Blob([JSON.stringify(stored)], {
+      type: 'application/json'
+    }), (_profileFile = profileFile) === null || _profileFile === void 0 ? void 0 : _profileFile.id, headers);
+    savedProfile = stored;
+    return p;
+  });
 }
 
 })(modules["./drive"],resolve);
@@ -1177,6 +1289,7 @@ modules["./sharing"]={};
 Object.defineProperty(exports, "__esModule", {
   value: true
 });
+exports.PublicQueue = void 0;
 exports.currentListing = currentListing;
 exports.publicLink = publicLink;
 exports.publish = publish;
@@ -1186,7 +1299,7 @@ var _drive = require("./drive");
 var _publicData = require("./publicData");
 const mimeType = 'application/vnd.google-apps.spreadsheet';
 const fields = 'id,version,trashed,ownedByMe,mimeType,appProperties,permissions(id,type,role,allowFileDiscovery)';
-const conflict = 'O compartilhamento mudou. Atualize do Drive antes de continuar.';
+const conflict = 'O compartilhamento mudou. Confira a sincronização no topo da coleção.';
 const unsafe = 'Confira no Drive as permissões de “CarniDex • Catálogo público”. Mantenha apenas o proprietário e o acesso de leitor pelo link.';
 function validate(file) {
   var _file$appProperties, _file$permissions;
@@ -1201,17 +1314,27 @@ async function inspect(id) {
   validate(file);
   return file;
 }
-async function currentListing() {
+// Hash only the fields that affect a public page. Private notes or Drive
+// metadata changes shouldn't require a spreadsheet upload. Store just the hash.
+async function publicRevision(profile, rows) {
+  const selected = rows.map(p => [p.id, p.nome, p.codigo, p.tipo, p.status, p.aVenda, p.mae, p.pai, p.clone, p.fotos.map(f => [f.fileId, f.date])]).sort((a, b) => String(a[0]).localeCompare(String(b[0]), 'en'));
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([(0, _catalog.normalize)(profile), selected])));
+  return 'v2-' + Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
+}
+async function currentListing(profile, rows) {
   if (!(0, _drive.folderId)()) return null;
   const files = await (0, _drive.list)("appProperties has { key='carnidexPublic' and value='" + (0, _drive.folderId)() + "' } and mimeType='" + mimeType + "'", fields);
   const active = files.filter(validate);
   if (active.length > 1) throw Error('Há mais de um catálogo público. Restrinja as cópias extras no Drive e atualize.');
   const file = active[0];
-  return file ? {
+  if (!file) return null;
+  const source = file.appProperties.source;
+  const expected = source !== null && source !== void 0 && source.startsWith('v2-') ? await publicRevision(profile, rows) : await (0, _drive.revision)();
+  return {
     id: file.id,
     version: file.version,
-    stale: file.appProperties.source !== (await (0, _drive.revision)())
-  } : null;
+    stale: source !== expected
+  };
 }
 function publicLink(listing) {
   return new URL('./catalogo.html#' + listing.id, location.href).href;
@@ -1234,8 +1357,9 @@ async function jpeg(url) {
   const data = canvas.toDataURL('image/jpeg', .76).split(',')[1];
   canvas.width = canvas.height = 0;
   if (!(data !== null && data !== void 0 && data.startsWith('/9j/'))) throw Error('Não foi possível preparar uma foto para publicação.');
-  previews.set(url, data);
-  return data;
+  const parts = chunks(data);
+  previews.set(url, parts);
+  return parts;
 }
 function encode(value) {
   const bytes = new TextEncoder().encode(JSON.stringify(value));
@@ -1248,7 +1372,7 @@ function chunks(s) {
   for (let i = 0; i < s.length; i += _publicData.chunkSize) pieces.push(s.slice(i, i + _publicData.chunkSize));
   return pieces;
 }
-async function snapshot(profile, rows) {
+async function snapshot(profile, rows, check) {
   const ids = new Map(rows.map((p, i) => [p.id, String(i + 1)]));
   const data = rows.map(p => ({
     id: ids.get(p.id),
@@ -1272,17 +1396,24 @@ async function snapshot(profile, rows) {
   }))).sort((a, b) => a.j - b.j);
   const used = new Set();
   const images = [];
-  for (const {
-    i,
-    j,
-    f
-  } of photos) {
-    const url = await (0, _drive.photoUrl)(f);
-    used.add(url);
-    const parts = chunks(await jpeg(url));
-    data[i].fotos[j].parts = parts.length;
-    images.push(...parts);
+  for (let at = 0; at < photos.length; at += 3) {
+    check();
+    const batch = photos.slice(at, at + 3);
+    const urls = await Promise.all(batch.map(({
+      f
+    }) => (0, _drive.photoUrl)(f)));
+    for (const [n, {
+      i,
+      j
+    }] of batch.entries()) {
+      const url = urls[n];
+      used.add(url);
+      const parts = await jpeg(url);
+      data[i].fotos[j].parts = parts.length;
+      images.push(...parts);
+    }
     if (images.length > _publicData.maxChunks) break;
+    if (at % 24 === 21) await new Promise(done => setTimeout(done, 0));
   }
   for (const k of previews.keys()) if (!used.has(k)) previews.delete(k);
   const head = chunks(encode({
@@ -1311,7 +1442,7 @@ async function verifyAnonymous(id, nonce) {
       if ((await (0, _publicData.readPage)(id, 0, 1)).revision === nonce) return;
     } catch {/* Drive permission propagation */}
   }
-  throw Error('A leitura sem login ainda não foi confirmada. Tente atualizar o link.');
+  throw Error('Ainda não foi possível confirmar a leitura sem login.');
 }
 async function removeReader(id) {
   const reader = validate(await inspect(id));
@@ -1324,16 +1455,21 @@ async function revoke(listing) {
   // Only a separately tagged, owned spreadsheet can ever reach the ACL endpoint.
   await removeReader(listing.id);
 }
-async function publish(profile, rows, previous) {
-  await (0, _drive.checkCurrent)();
+async function publish(profile, rows, previous, check = () => {}, force = false, expected) {
+  check();
+  const initial = expected !== null && expected !== void 0 ? expected : await (0, _drive.revision)();
+  const current = await currentListing(profile, rows);
+  check();
+  if ((current === null || current === void 0 ? void 0 : current.id) !== (previous === null || previous === void 0 ? void 0 : previous.id)) throw Error(conflict);
+  if (current && !current.stale && !force) return current;
+  const source = await publicRevision(profile, rows);
   const {
     blob,
     nonce
-  } = await snapshot(profile, rows);
-  const current = await currentListing();
-  if ((current === null || current === void 0 ? void 0 : current.id) !== (previous === null || previous === void 0 ? void 0 : previous.id) || (current === null || current === void 0 ? void 0 : current.version) !== (previous === null || previous === void 0 ? void 0 : previous.version)) throw Error(conflict);
+  } = await snapshot(profile, rows, check);
+  check();
   await (0, _drive.checkCurrent)();
-  const source = await (0, _drive.revision)();
+  check();
   const metadata = {
     name: 'CarniDex • Catálogo público',
     mimeType,
@@ -1348,6 +1484,8 @@ async function publish(profile, rows, previous) {
     const original = await inspect(current.id);
     if (!validate(original) || original.version !== current.version) throw Error(conflict);
   }
+  if (initial !== (await (0, _drive.revision)())) throw Error(conflict);
+  check();
   const uploaded = await (0, _drive.upload)(metadata, blob, current === null || current === void 0 ? void 0 : current.id);
   const id = uploaded.id;
   if (current && current.id !== id) throw Error(conflict);
@@ -1376,7 +1514,10 @@ async function publish(profile, rows, previous) {
       }
       throw error;
     }
-  } else await verifyAnonymous(id, nonce);
+  } else {
+    check();
+    await verifyAnonymous(id, nonce);
+  }
   const file = await inspect(id);
   if (!validate(file) || file.appProperties.source !== source) throw Error(conflict);
   return {
@@ -1385,6 +1526,59 @@ async function publish(profile, rows, previous) {
     stale: false
   };
 }
+
+// One public writer per tab, newest saved snapshot wins. Superseding a job
+// cannot re-enable a revoked link or retry a private write.
+
+class PublicQueue {
+  constructor() {
+    this.next = void 0;
+    this.running = false;
+    this.ticket = 0;
+    this.timer = void 0;
+    this.ready = false;
+  }
+  schedule(job) {
+    this.cancel();
+    this.next = {
+      ...job,
+      revision: (0, _drive.revision)()
+    };
+    this.timer = setTimeout(() => {
+      this.ready = true;
+      void this.drain();
+    }, 350);
+  }
+  cancel() {
+    this.ticket++;
+    clearTimeout(this.timer);
+    this.next = undefined;
+    this.ready = false;
+  }
+  async drain() {
+    if (this.running || !this.next || !this.ready) return;
+    const job = this.next,
+      ticket = this.ticket;
+    this.next = undefined;
+    this.running = true;
+    const check = () => {
+      if (ticket !== this.ticket) throw Error(conflict);
+    };
+    try {
+      const expected = await job.revision;
+      if (expected !== (await (0, _drive.revision)())) throw Error(conflict);
+      check();
+      const result = await publish(job.profile, job.rows, job.listing, check, job.force, expected);
+      if (ticket === this.ticket) job.done(result);
+    } catch (e) {
+      if (ticket === this.ticket) job.fail(e);
+    } finally {
+      this.running = false;
+      void this.drain();
+    }
+  }
+}
+exports.PublicQueue = PublicQueue;
 
 })(modules["./sharing"],resolve);
 modules["./main"]={};
@@ -1395,6 +1589,7 @@ Object.defineProperty(exports, "__esModule", {
   value: true
 });
 exports.default = Home;
+var _useBackdrop = require("./useBackdrop");
 var _Contacts = require("./Contacts");
 var _session = require("./session");
 var _client = require("react-dom/client");
@@ -1582,7 +1777,14 @@ function Home() {
     [conflict, block] = (0, _react.useState)(false);
   const [preview, plan] = (0, _react.useState)(null);
   const dlg = (0, _react.useRef)(null),
-    origin = (0, _react.useRef)(undefined);
+    basePlant = (0, _react.useRef)(undefined);
+  const baseProfile = (0, _react.useRef)(_catalog.emptyProfile);
+  const [publicQueue] = (0, _react.useState)(() => new _sharing.PublicQueue());
+  const [publishing, setPublishing] = (0, _react.useState)(false),
+    [linkFailure, setLinkFailure] = (0, _react.useState)('');
+  const lastRead = (0, _react.useRef)(0);
+  const writing = (0, _react.useRef)(false);
+  (0, _react.useEffect)(() => () => publicQueue.cancel(), [publicQueue]);
   const [profile, setProfile] = (0, _react.useState)(_catalog.emptyProfile),
     [input, setInput] = (0, _react.useState)(_catalog.emptyProfile);
   const [listing, setListing] = (0, _react.useState)(null),
@@ -1606,13 +1808,15 @@ function Home() {
   const relatives = (0, _react.useMemo)(() => rows.filter(p => p.id !== draft.id).sort(_catalog.byCode), [rows, draft.id]);
   const visible = data.filter(p => (!selling || p.aVenda) && (filter === 'Todos' || [p.tipo, p.status].includes(filter)) && (0, _catalog.matches)(p, q, map)).sort(sortBy(order));
   const kids = active ? data.filter(r => (0, _catalog.parents)(r).includes(active.id)).sort(_catalog.byCode) : [];
-  const isNew = !rows.some(r => r.id === draft.id);
+  const isNew = !basePlant.current;
   const locked = !!busy || !!problems.length;
+  const syncError = !!linkFailure || !!shareError || !!failure.message && failure.kind !== 'ok' && !modal;
   const clear = () => fail({
     message: '',
     kind: ''
   });
   function error(e) {
+    if (e.kind === 'plantConflict') block(true);
     fail({
       message: e.message || 'Não foi possível concluir. Tente novamente.',
       kind: e.kind || ''
@@ -1627,6 +1831,7 @@ function Home() {
     plan(null);
     if (!m) set(_catalog.blank);
   }
+  const backdrop = (0, _useBackdrop.useBackdrop)(modal === 'view' && !busy, close);
   function close() {
     if (busy) return;
     if (dirty && !confirm('Descartar as alterações que ainda não foram salvas?')) return;
@@ -1666,7 +1871,7 @@ function Home() {
       id: crypto.randomUUID(),
       codigo: (0, _catalog.nextCode)(rows)
     };
-    origin.current = (0, _drive.versionOf)(record.id);
+    basePlant.current = p;
     set(record);
     index(0);
     modalTo('edit');
@@ -1692,11 +1897,39 @@ function Home() {
     setTrail(t);
   }
   function signOut() {
+    publicQueue.cancel();
     (0, _drive.logout)();
     location.reload();
   }
+  function acceptFresh(result) {
+    lastRead.current = Date.now();
+    setRows(result.rows);
+    warn(result.problems);
+    setProfile(result.profile);
+    setProfileError(result.profileError);
+  }
+  // Coming back to the tab can pick up changes from another device. Leave
+  // forms and pending writes alone, they reconcile on save.
+  (0, _react.useEffect)(() => {
+    if (!owner || busy || modal || publishing || failure.kind === 'auth') return;
+    const resume = () => {
+      if (document.visibilityState !== 'hidden' && Date.now() - lastRead.current > 15000) void sync();
+    };
+    const online = () => {
+      if (linkFailure) void sync();else resume();
+    };
+    window.addEventListener('focus', resume);
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('online', online);
+    return () => {
+      window.removeEventListener('focus', resume);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('online', online);
+    };
+  });
   async function sync(first = false, reconnect = false, restore = false) {
-    if (busy) return;
+    if (busy || writing.current || publishing) return;
+    writing.current = true;
     wait(first ? 'Conectando…' : 'Atualizando…');
     clear();
     notify('');
@@ -1713,14 +1946,14 @@ function Home() {
         setTemporary(!connected.remembered);
       }
       const result = await (0, _drive.load)();
-      setRows(result.rows);
-      warn(result.problems);
-      setProfile(result.profile);
-      setProfileError(result.profileError);
+      acceptFresh(result);
       setListing(null);
       setShareError('');
+      setLinkFailure('');
       try {
-        setListing(await (0, _sharing.currentListing)());
+        const found = await (0, _sharing.currentListing)(result.profile, result.rows);
+        setListing(found);
+        if (found && (found.stale || linkFailure) && !result.profileError && !result.problems.length) updatePublic(result.profile, result.rows, found, !!linkFailure);
       } catch (e) {
         setShareError(e.message);
       }
@@ -1735,18 +1968,16 @@ function Home() {
       }
       if (!result.rows.some(p => p.id === focus)) setFocus(((_result$rows$ = result.rows[0]) === null || _result$rows$ === void 0 ? void 0 : _result$rows$.id) || '');
       if (modal === 'edit') {
-        if ((0, _drive.versionOf)(draft.id) !== origin.current) block(true);else if (result.problems.length) fail({
-          message: 'Confira as fichas com erro no Drive e atualize novamente. Seu rascunho continua aberto.',
+        if (result.problems.length) fail({
+          message: 'Há fichas com erro no Drive. Seu rascunho continua aberto.',
           kind: 'conflict'
         });else fail({
-          message: 'Coleção atualizada. Revise a ficha e salve quando quiser.',
+          message: 'Conexão restabelecida. Seu rascunho continua aberto.',
           kind: 'ok'
         });
       } else if (modal === 'profile') {
-        setInput(result.profile);
-        mark(false);
         fail({
-          message: 'Perfil atualizado do Drive. Confira os dados antes de salvar.',
+          message: 'Conexão restabelecida. Seu rascunho continua aberto.',
           kind: 'ok'
         });
       } else if (modal === 'backup') {
@@ -1763,23 +1994,31 @@ function Home() {
         kind: 'auth'
       });
     } finally {
+      writing.current = false;
       wait('');
       setRestoring(false);
     }
   }
   async function save(remove = false) {
-    if (!owner || locked || conflict) return;
+    if (!owner || locked || conflict || writing.current) return;
     if (remove && !confirm('Mover a ficha para a lixeira? As fotos serão mantidas no Drive.')) return;
+    writing.current = true;
     wait(remove ? 'Excluindo…' : 'Salvando…');
     clear();
     notify('');
     try {
       var _next$;
+      let freshProfile = profile,
+        invalid = profileError;
       const next = await (0, _drive.saveDrive)({
         ...draft,
         codigo: draft.codigo.trim(),
         nome: draft.nome.trim()
-      }, rows, remove);
+      }, basePlant.current, remove, result => {
+        acceptFresh(result);
+        freshProfile = result.profile;
+        invalid = result.profileError;
+      });
       setRows(next);
       modalTo('');
       setFocus(remove ? ((_next$ = next[0]) === null || _next$ === void 0 ? void 0 : _next$.id) || '' : draft.id);
@@ -1789,10 +2028,11 @@ function Home() {
       synced(time());
       notify(remove ? 'Ficha movida para a lixeira' : 'Salvo no Drive');
       if (!next.length) setTree(false);
-      await updatePublic(profile, next);
+      if (!invalid && !shareError) updatePublic(freshProfile, next, listing, !!linkFailure);else notify('Salvo no Drive. Confira o compartilhamento.');
     } catch (e) {
       error(e);
     } finally {
+      writing.current = false;
       wait('');
     }
   }
@@ -1820,75 +2060,86 @@ function Home() {
       wait('');
     }
   }
-  // Public updates are separate from a successful private save: never retry the
-  // private write, roll it back, or turn on sharing based on a stale session.
-  async function updatePublic(p, a) {
-    if (profileError || shareError) {
-      notify('Salvo no Drive. Confira o compartilhamento antes de divulgar o link.');
-      return;
-    }
-    if (!listing) {
-      try {
-        const other = await (0, _sharing.currentListing)();
-        if (other) {
-          setListing({
-            ...other,
-            stale: true
-          });
-          notify('Salvo no Drive. O catálogo foi publicado em outro aparelho. Confira o link antes de atualizá-lo.');
-        }
-      } catch {
-        notify('Salvo no Drive. Atualize do Drive para verificar o compartilhamento.');
+  // The Drive write is already finished. Never hold the editor or send a
+  // second private write while the existing public copy catches up.
+  function updatePublic(p, a, active = listing, force = false) {
+    if (!active) return;
+    setPublishing(true);
+    setLinkFailure('');
+    publicQueue.schedule({
+      profile: p,
+      rows: a,
+      listing: active,
+      force,
+      done: latest => {
+        setListing(latest);
+        setPublishing(false);
+        synced(time());
+        notify('Catálogo público atualizado');
+      },
+      fail: e => {
+        setListing({
+          ...active,
+          stale: true
+        });
+        setPublishing(false);
+        setLinkFailure(e.message || 'Não foi possível atualizar o catálogo público.');
+        if (e.kind === 'auth') error(e);
       }
-      return;
-    }
-    wait('Atualizando o catálogo público…');
-    try {
-      setListing(await (0, _sharing.publish)(p, a, listing));
-      notify('Salvo no Drive e atualizado no link público.');
-    } catch (e) {
-      setListing({
-        ...listing,
-        stale: true
-      });
-      notify('Salvo no Drive. O link pode mostrar a versão anterior. ' + e.message);
-    }
+    });
   }
   async function personalize() {
-    if (!owner || busy || profileError) return;
+    if (!owner || busy || profileError || writing.current) return;
+    writing.current = true;
     wait('Salvando…');
     clear();
     try {
-      const p = await (0, _drive.saveProfile)(input);
+      let latest = rows;
+      const p = await (0, _drive.saveProfile)(input, baseProfile.current, result => {
+        acceptFresh(result);
+        latest = result.rows;
+      });
       setProfile(p);
       modalTo('');
       synced(time());
       notify('Perfil salvo no Drive');
-      await updatePublic(p, rows);
+      if (!shareError) updatePublic(p, latest, listing, !!linkFailure);
     } catch (e) {
       error(e);
     } finally {
+      writing.current = false;
       wait('');
     }
   }
   async function share(stop = false) {
-    if (!owner || busy || shareError) return;
+    if (!owner || busy || shareError || writing.current) return;
+    writing.current = true;
     wait('Salvando…');
     clear();
     setCopied(false);
     try {
       if (stop && listing) {
+        publicQueue.cancel();
+        setPublishing(false);
+        setLinkFailure('');
         await (0, _sharing.revoke)(listing);
         setListing(null);
         notify('Link desativado.');
         modalTo('');
         return;
       }
-      if (!profileError && !problems.length) setListing(await (0, _sharing.publish)(profile, rows, listing));
+      if (!listing && !profileError && !problems.length) {
+        const data = await (0, _drive.load)();
+        acceptFresh(data);
+        if (data.profileError || data.problems.length) throw Error('Confira os dados da coleção antes de publicar.');
+        setListing(await (0, _sharing.publish)(data.profile, data.rows, null));
+        notify('Catálogo público atualizado');
+        synced(time());
+      }
     } catch (e) {
       error(e);
       try {
-        const latest = await (0, _sharing.currentListing)();
+        const latest = await (0, _sharing.currentListing)(profile, rows);
         setListing(latest ? {
           ...latest,
           stale: true
@@ -1897,6 +2148,7 @@ function Home() {
         setShareError(e.message);
       }
     } finally {
+      writing.current = false;
       wait('');
     }
   }
@@ -1976,11 +2228,18 @@ function Home() {
     if (locked || !(preview !== null && preview !== void 0 && preview.added.length)) return;
     clear();
     let current = rows,
-      n = 0;
+      n = 0,
+      latest = profile,
+      invalid = profileError;
     try {
       for (const p of preview.added) {
         wait('Restaurando ' + (n + 1) + ' de ' + preview.added.length + '…');
-        current = await (0, _drive.saveDrive)(p, current);
+        current = await (0, _drive.saveDrive)(p, undefined, false, data => {
+          current = data.rows;
+          latest = data.profile;
+          invalid = data.profileError;
+          acceptFresh(data);
+        });
         n++;
       }
       modalTo('');
@@ -2004,7 +2263,7 @@ function Home() {
       if (n) {
         setDemo(false);
         synced(time());
-        if (n === preview.added.length) await updatePublic(profile, current);else if (listing) setListing({
+        if (n === preview.added.length && !invalid && !shareError) updatePublic(latest, current);else if (listing) setListing({
           ...listing,
           stale: true
         });
@@ -2127,14 +2386,24 @@ function Home() {
     role: failure.kind === 'ok' ? 'status' : 'alert',
     children: [(0, _jsxRuntime.jsx)("span", {
       children: failure.message
-    }), account && (modal || failure.kind === 'conflict') && ['conflict', 'auth'].includes(failure.kind) && (0, _jsxRuntime.jsx)("button", {
+    }), account && modal && failure.kind === 'auth' && (0, _jsxRuntime.jsx)("button", {
       type: "button",
       className: "outline",
-      disabled: !!busy,
+      disabled: !!busy || publishing,
+      onClick: () => sync(false, true),
+      children: "Reconectar ao Google"
+    }), modal === 'profile' && failure.kind === 'profileConflict' && (0, _jsxRuntime.jsx)("button", {
+      type: "button",
+      className: "outline",
       onClick: () => {
-        if (modal !== 'profile' || !dirty || confirm('Substituir o perfil em edição pelos dados atuais do Drive?')) sync(false, failure.kind === 'auth');
+        if (confirm('Descartar o rascunho de perfil e usar os dados do Drive?')) {
+          baseProfile.current = profile;
+          setInput(profile);
+          mark(false);
+          clear();
+        }
       },
-      children: failure.kind === 'auth' ? 'Reconectar ao Google' : modal === 'edit' ? 'Atualizar e manter rascunho' : 'Atualizar do Drive'
+      children: "Usar perfil do Drive"
     })]
   });
   if (!account && !demo && (restoring || failure.message && (0, _session.hasSession)())) return (0, _jsxRuntime.jsxs)("main", {
@@ -2237,14 +2506,15 @@ function Home() {
           children: account
         }), (0, _jsxRuntime.jsx)("span", {
           role: "status",
-          className: "syncinfo",
-          children: busy || (0, _jsxRuntime.jsxs)(_jsxRuntime.Fragment, {
+          "aria-live": "polite",
+          className: 'syncinfo ' + (busy ? 'working' : syncError ? 'failed' : publishing ? 'working' : ''),
+          children: busy || (failure.message && !modal ? 'Falha na sincronização' : shareError ? 'Confira o compartilhamento' : linkFailure ? 'Drive sincronizado · Falha no catálogo público' : publishing ? 'Salvo no Drive · Atualizando catálogo público…' : (0, _jsxRuntime.jsxs)(_jsxRuntime.Fragment, {
             children: [(0, _jsxRuntime.jsx)(_lucideReact.Check, {}), notice || 'Atualizado do Drive', " \xB7 ", last]
-          })
+          }))
         }), (0, _jsxRuntime.jsx)("button", {
-          disabled: !!busy,
+          disabled: !!busy || publishing,
           onClick: () => sync(false, failure.kind === 'auth'),
-          children: failure.kind === 'auth' ? 'Reconectar' : 'Atualizar do Drive'
+          children: failure.kind === 'auth' ? 'Reconectar' : syncError ? 'Tentar novamente' : 'Atualizar do Drive'
         }), (0, _jsxRuntime.jsx)("button", {
           disabled: !!busy,
           onClick: signOut,
@@ -2262,9 +2532,9 @@ function Home() {
       }), owner && shareError && (0, _jsxRuntime.jsxs)("p", {
         role: "alert",
         children: ["N\xE3o foi poss\xEDvel verificar o link p\xFAblico. ", shareError, " Atualize do Drive."]
-      }), owner && (listing === null || listing === void 0 ? void 0 : listing.stale) && (0, _jsxRuntime.jsx)("p", {
+      }), owner && !publishing && (listing === null || listing === void 0 ? void 0 : listing.stale) && (0, _jsxRuntime.jsxs)("p", {
         className: "warning",
-        children: "O link pode estar desatualizado. Atualize do Drive e use Compartilhar para atualizar o link."
+        children: ["O link pode mostrar a vers\xE3o anterior. ", linkFailure]
       }), (0, _jsxRuntime.jsxs)("div", {
         className: "heading",
         children: [(0, _jsxRuntime.jsxs)("div", {
@@ -2280,6 +2550,7 @@ function Home() {
             className: "outline",
             disabled: !!busy || !!profileError,
             onClick: () => {
+              baseProfile.current = profile;
               setInput(profile);
               modalTo('profile');
             },
@@ -2474,6 +2745,7 @@ function Home() {
         children: "Cadastre uma planta para visualizar sua genealogia."
       })]
     }), (0, _jsxRuntime.jsxs)("dialog", {
+      ...backdrop,
       ref: dlg,
       "aria-labelledby": "dialog-title",
       onCancel: e => {
@@ -2547,22 +2819,18 @@ function Home() {
               })]
             })]
           }), (0, _jsxRuntime.jsx)("p", {
-            children: listing.stale ? 'O link pode estar desatualizado. Use Atualizar do Drive antes de tentar novamente.' : 'As alterações salvas atualizam este mesmo link.'
-          }), (0, _jsxRuntime.jsxs)("div", {
+            role: "status",
+            children: publishing ? 'Atualizando o catálogo público…' : listing.stale ? 'O link pode estar desatualizado. Confira a sincronização no topo da coleção.' : 'As alterações salvas atualizam este mesmo link.'
+          }), (0, _jsxRuntime.jsx)("div", {
             className: "chips",
-            children: [(0, _jsxRuntime.jsx)("button", {
-              className: "outline",
-              disabled: locked || !!profileError || !!shareError,
-              onClick: () => share(),
-              children: "Atualizar link"
-            }), (0, _jsxRuntime.jsx)("button", {
+            children: (0, _jsxRuntime.jsx)("button", {
               className: "danger",
               disabled: !!busy || !!shareError,
               onClick: () => {
                 if (confirm('Desativar o acesso de todos pelo link? Uma nova publicação terá outro endereço.')) share(true);
               },
               children: "Desativar link"
-            })]
+            })
           })]
         }) : (0, _jsxRuntime.jsxs)(_jsxRuntime.Fragment, {
           children: [(0, _jsxRuntime.jsx)("p", {
@@ -2824,7 +3092,7 @@ function Home() {
             className: "feedback",
             role: "alert",
             children: [(0, _jsxRuntime.jsx)("span", {
-              children: "Esta ficha mudou no Drive. Guarde seu rascunho com outro c\xF3digo ou descarte as mudan\xE7as locais."
+              children: "Voc\xEA pode guardar o rascunho com outro c\xF3digo ou usar a ficha do Drive."
             }), (0, _jsxRuntime.jsx)("button", {
               type: "button",
               className: "primary",
@@ -2833,7 +3101,7 @@ function Home() {
                   id: crypto.randomUUID(),
                   codigo: (0, _catalog.nextCode)(rows)
                 });
-                origin.current = undefined;
+                basePlant.current = undefined;
                 block(false);
                 clear();
               },

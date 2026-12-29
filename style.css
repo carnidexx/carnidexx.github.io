@@ -365,3 +365,11 @@ a:focus-visible{outline:3px solid #68965b;outline-offset:3px}
   .contacts a{gap:4px}
   .contacts .socialIcon{width:18px;height:18px}
 }
+
+/* Estado da sincronização na coleção privada */
+.account .syncinfo.working{color:#7b520c}
+.account .syncinfo.failed{color:#9a3336}
+.syncinfo.working::before,.syncinfo.failed::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:#d89622}
+.syncinfo.failed::before{background:#bf4549}
+.syncinfo.working::before{box-shadow:0 0 0 3px #d896221f}
+.account button:disabled{opacity:.6}

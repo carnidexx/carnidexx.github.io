@@ -557,6 +557,40 @@ function ContactLinks({
 }
 
 })(modules["./Contacts"],resolve);
+modules["./useBackdrop"]={};
+((exports,require)=>{
+"use strict";
+
+Object.defineProperty(exports, "__esModule", {
+  value: true
+});
+exports.useBackdrop = useBackdrop;
+var _react = require("react");
+// A native dialog sends backdrop events to the dialog itself, just like its
+// white padding. Close only when the entire click/tap started and ended outside.
+function outside(e) {
+  if (e.target !== e.currentTarget || e.button !== 0) return false;
+  const box = e.currentTarget.getBoundingClientRect();
+  return e.clientX < box.left || e.clientX >= box.right || e.clientY < box.top || e.clientY >= box.bottom;
+}
+function useBackdrop(enabled, close) {
+  const started = (0, _react.useRef)(false);
+  return {
+    onPointerDownCapture(e) {
+      started.current = enabled && outside(e);
+    },
+    onPointerCancel() {
+      started.current = false;
+    },
+    onClick(e) {
+      const dismiss = enabled && started.current && outside(e);
+      started.current = false;
+      if (dismiss) close();
+    }
+  };
+}
+
+})(modules["./useBackdrop"],resolve);
 modules["./Collection"]={};
 ((exports,require)=>{
 "use strict";
@@ -566,6 +600,7 @@ Object.defineProperty(exports, "__esModule", {
 });
 exports.Collection = Collection;
 exports.Dialog = Dialog;
+var _useBackdrop = require("./useBackdrop");
 var _Contacts = require("./Contacts");
 var _react = require("react");
 var _lucideReact = require("lucide-react");
@@ -604,7 +639,9 @@ function Dialog({
     d.scrollTo(0, 0);
     return () => d.close();
   }, []);
+  const backdrop = (0, _useBackdrop.useBackdrop)(!busy, close);
   return (0, _jsxRuntime.jsxs)("dialog", {
+    ...backdrop,
     ref: ref,
     onCancel: e => {
       e.preventDefault();
